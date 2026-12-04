@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <DUT Name="ST_CountRecord" Id="{A1001002-0001-4001-8001-000000000002}" SpecialFunc="None">
+    <Declaration><![CDATA[TYPE ST_CountRecord :
+STRUCT
+    sName   : STRING(40);   // Recipe name OR operator name
+    nCount  : UDINT;        // Total completed cycles for this name
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

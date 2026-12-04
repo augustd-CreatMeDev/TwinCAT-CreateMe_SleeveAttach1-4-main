@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_AxisHome" Id="{a7c1d2e3-5b4f-4c6a-9d8e-1f2a3b4c5d6e}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_AxisHome  —  Rotary axis homing against a cam / home switch
+================================================================================
+  Used by the Mandril Spindle and the Shirt Disc.  Pass the same AXIS_REF that
+  is given to the matching FB_Motor.
+
+  Sequence (runs while bCmdHome = TRUE):
+    1 APPROACH  : bApproach = TRUE — the caller drives the axis in the positive
+                  direction at rHomeFeedrate.  The cam must go inactive first,
+                  then re-fire; that second edge is the valid home event.
+    2 CALIBRATE : MC_ForceCalibration(-rHomeOffset) at the switch.
+    3 OFFSET    : MC_MoveRelative(+rHomeOffset) to the working zero.
+    4 SET_ZERO  : MC_ForceCalibration(0) — names the working zero as 0 degrees.
+    5 DONE_WAIT : bHomed = TRUE, bForceZero = TRUE until bCmdHome is released.
+    6 FAULT_WAIT: bFault = TRUE until bCmdHome is released.
+================================================================================
+*)
+FUNCTION_BLOCK FB_AxisHome
+VAR_IN_OUT
+    Axis            : AXIS_REF;
+END_VAR
+VAR_INPUT
+    bCmdHome        : BOOL;     // Level: run the homing sequence
+    bCamIn          : BOOL;     // Home switch / cam input
+    rHomeOffset     : LREAL;    // Encoder units: cam to working zero
+    rHomeFeedrate   : LREAL;    // Approach / offset speed (units/s); sign is ignored
+END_VAR
+VAR_OUTPUT
+    bApproach       : BOOL;     // TRUE while the axis must be driven positive toward the cam
+    bHomed          : BOOL;     // TRUE once the working zero has been set
+    bForceZero      : BOOL;     // Wire to FB_Motor.bForceZeroPosition
+    bFault          : BOOL;     // MC_Home / MC_MoveRelative error or abort
+    nState          : INT;      // 0=IDLE 1=APPROACH 2=CALIBRATE 3=OFFSET 4=SET_ZERO 5=DONE_WAIT 6=FAULT_WAIT
+END_VAR
+VAR
+    _mcHome         : MC_Home;          // State 2: ForceCalibration at the switch
+    _mcMoveOffset   : MC_MoveRelative;  // State 3: offset move to the working zero
+    _mcSetZero      : MC_Home;          // State 4: ForceCalibration(0) at the working zero
+    _bCamWasInactive : BOOL;            // TRUE once the cam went inactive during the approach
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[CASE nState OF
+    0:
+        bApproach        := FALSE;
+        bHomed           := FALSE;
+        _bCamWasInactive := FALSE;
+        IF bCmdHome THEN
+            bFault := FALSE;
+            nState := 1;
+        END_IF
+
+    1:
+        bApproach := TRUE;
+        IF NOT bCmdHome THEN
+            nState := 0;
+        ELSIF NOT bCamIn THEN
+            _bCamWasInactive := TRUE;
+        ELSIF _bCamWasInactive THEN
+            bApproach := FALSE;
+            nState    := 2;
+        END_IF
+
+    2:
+        IF NOT bCmdHome THEN
+            nState := 0;
+        ELSIF _mcHome.Done THEN
+            nState := 3;
+        ELSIF _mcHome.Error OR _mcHome.CommandAborted THEN
+            bFault := TRUE; nState := 6;
+        END_IF
+
+    3:
+        IF NOT bCmdHome THEN
+            nState := 0;
+        ELSIF _mcMoveOffset.Done THEN
+            nState := 4;
+        ELSIF _mcMoveOffset.Error OR _mcMoveOffset.CommandAborted THEN
+            bFault := TRUE; nState := 6;
+        END_IF
+
+    4:
+        IF NOT bCmdHome THEN
+            nState := 0;
+        ELSIF _mcSetZero.Done THEN
+            bHomed := TRUE; nState := 5;
+        ELSIF _mcSetZero.Error OR _mcSetZero.CommandAborted THEN
+            bFault := TRUE; nState := 6;
+        END_IF
+
+    5:  // Hold bHomed until the caller has seen it and released bCmdHome
+        bHomed := TRUE;
+        IF NOT bCmdHome THEN
+            nState := 0;
+        END_IF
+
+    6:  // Hold bFault until the caller releases bCmdHome
+        IF NOT bCmdHome THEN
+            nState := 0;
+        END_IF
+END_CASE
+
+bForceZero := (nState = 5);
+
+// Execute rises on state entry and falls on state exit
+_mcHome(
+    Axis       := Axis,
+    Execute    := (nState = 2),
+    Position   := -rHomeOffset,
+    HomingMode := MC_ForceCalibration);
+_mcMoveOffset(
+    Axis         := Axis,
+    Execute      := (nState = 3),
+    Distance     := rHomeOffset,
+    Velocity     := MAX(0.001, ABS(rHomeFeedrate)),
+    Acceleration := 500.0,
+    Deceleration := 500.0);
+_mcSetZero(
+    Axis       := Axis,
+    Execute    := (nState = 4),
+    Position   := 0.0,
+    HomingMode := MC_ForceCalibration);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

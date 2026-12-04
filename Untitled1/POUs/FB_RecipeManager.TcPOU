@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_RecipeManager" Id="{5d383731-a2a0-4be2-abe7-313d56f19e6e}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_RecipeManager
+VAR
+    bSave_Last_A1     : BOOL;
+    bNew_Last_A1      : BOOL;
+    bWritePLC_Last_A1 : BOOL;
+    nSelect_Last_A1   : UDINT := 16#FF;
+
+    nNextSlot         : UDINT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* ── Recipe Manager — call once per PLC cycle from MAIN ─────────────────────
+   Manages the recipe bank.  All commands are rising-edge one-shots;
+   the FB clears the command flags after acting.
+   ─────────────────────────────────────────────────────────────────────────── *)
+
+(* ── Load recipe into edit buffer when selection changes ── *)
+IF GVL_Recipe.nSelectedRecipe_A1 <> nSelect_Last_A1 THEN
+    IF GVL_Recipe.nSelectedRecipe_A1 > 9 THEN
+        GVL_Recipe.nSelectedRecipe_A1 := 0;
+    END_IF
+    GVL_Recipe.stEditRecipe_A1 := GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1];
+    nSelect_Last_A1 := GVL_Recipe.nSelectedRecipe_A1;
+    GVL_Recipe.bRecipeDirty_A1 := FALSE;
+END_IF
+
+(* ── New Recipe ── *)
+IF GVL_Recipe.bCmdNewRecipe_A1 AND NOT bNew_Last_A1 THEN
+    nNextSlot := GVL_Recipe.nSelectedRecipe_A1 + 1;
+    IF nNextSlot > 9 THEN nNextSlot := 0; END_IF
+    GVL_Recipe.arRecipes_A1[nNextSlot].sName                  := CONCAT('Recipe ', UDINT_TO_STRING(nNextSlot + 1));
+    GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilLoadHeat       := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilBondHeat       := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rLeftClampHeat         := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rRightClampHeat        := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rPressTime             := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilSpindleSpeed   := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilIndexDegrees   := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rShirtDiscSpeed        := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rShirtDiscIndexDegrees := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rPressureSetpoint      := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rVacuumLoadingPct      := 0.0;
+    GVL_Recipe.arRecipes_A1[nNextSlot].rVacuumAutoPct         := 0.0;
+    GVL_Recipe.nSelectedRecipe_A1 := nNextSlot;
+    GVL_Recipe.stEditRecipe_A1    := GVL_Recipe.arRecipes_A1[nNextSlot];
+    nSelect_Last_A1               := nNextSlot;
+    IF nNextSlot + 1 > GVL_Recipe.nRecipeCount_A1 THEN
+        GVL_Recipe.nRecipeCount_A1 := nNextSlot + 1;
+    END_IF
+    GVL_Recipe.bRecipeDirty_A1 := FALSE;
+END_IF
+GVL_Recipe.bCmdNewRecipe_A1 := FALSE;
+
+(* ── Save Recipe ── *)
+IF GVL_Recipe.bCmdSaveRecipe_A1 AND NOT bSave_Last_A1 THEN
+    GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1] := GVL_Recipe.stEditRecipe_A1;
+    IF GVL_Recipe.nSelectedRecipe_A1 + 1 > GVL_Recipe.nRecipeCount_A1 THEN
+        GVL_Recipe.nRecipeCount_A1 := GVL_Recipe.nSelectedRecipe_A1 + 1;
+    END_IF
+    GVL_Recipe.bRecipeDirty_A1 := FALSE;
+END_IF
+GVL_Recipe.bCmdSaveRecipe_A1 := FALSE;
+
+(* ── Write to PLC: setpoints are wired live from stEditRecipe_A1, so only the active-recipe tracking updates ── *)
+IF GVL_Recipe.bCmdWriteToPLC_A1 AND NOT bWritePLC_Last_A1 THEN
+    GVL_Recipe.nActiveRecipe_A1     := GVL_Recipe.nSelectedRecipe_A1;
+    GVL_Recipe.sActiveRecipeName_A1 := GVL_Recipe.stEditRecipe_A1.sName;
+END_IF
+GVL_Recipe.bCmdWriteToPLC_A1 := FALSE;
+
+(* ── Dirty tracking ── *)
+IF GVL_Recipe.stEditRecipe_A1.sName                  <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].sName                  OR
+   GVL_Recipe.stEditRecipe_A1.rMandrilLoadHeat       <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilLoadHeat       OR
+   GVL_Recipe.stEditRecipe_A1.rMandrilBondHeat       <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilBondHeat       OR
+   GVL_Recipe.stEditRecipe_A1.rLeftClampHeat         <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rLeftClampHeat         OR
+   GVL_Recipe.stEditRecipe_A1.rRightClampHeat        <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rRightClampHeat        OR
+   GVL_Recipe.stEditRecipe_A1.rPressTime             <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rPressTime             OR
+   GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed   <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilSpindleSpeed   OR
+   GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees   <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilIndexDegrees   OR
+   GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed        <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rShirtDiscSpeed        OR
+   GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rShirtDiscIndexDegrees OR
+   GVL_Recipe.stEditRecipe_A1.rPressureSetpoint      <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rPressureSetpoint      OR
+   GVL_Recipe.stEditRecipe_A1.rVacuumLoadingPct      <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rVacuumLoadingPct      OR
+   GVL_Recipe.stEditRecipe_A1.rVacuumAutoPct         <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rVacuumAutoPct
+THEN
+    GVL_Recipe.bRecipeDirty_A1 := TRUE;
+END_IF
+
+(* ── Latch edge state ── *)
+bSave_Last_A1     := GVL_Recipe.bCmdSaveRecipe_A1;
+bNew_Last_A1      := GVL_Recipe.bCmdNewRecipe_A1;
+bWritePLC_Last_A1 := GVL_Recipe.bCmdWriteToPLC_A1;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

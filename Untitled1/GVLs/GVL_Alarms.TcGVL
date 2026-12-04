@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_Alarms" Id="{B5C6D7E8-F9A0-4BB1-C2D3-4E5F60718293}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+(*
+================================================================================
+  GVL_Alarms  —  Alarm Status Table
+================================================================================
+  Every alarm bit in this GVL maps to a unique alarm ID.
+  The PLC writes to these bits from FB fault outputs (FB_Alarms_Area1).
+  The HMI reads them and displays the matching alarm text using the ID number
+  as the lookup key.
+
+  ID RANGES:
+    0001 – 0099 : System-level alarms
+    1000 – 1019 : Area 1 — Safety (E-Stop, safety door)
+    1100 – 1149 : Area 1 — Heaters
+    1150 – 1199 : Area 1 — Motors
+    1200        : Area 1 — Inactivity
+================================================================================
+*)
+VAR_GLOBAL
+    // ================================================================
+    //  SUMMARY FLAGS  (PLC → HMI)
+    // ================================================================
+    bAnySystemAlarm     : BOOL;     // TRUE if any alarm 0001–0099 is active
+    bAnyArea1Alarm      : BOOL;     // TRUE if any alarm 1000–1200 is active
+    bAnyAlarm           : BOOL;     // TRUE if ANY alarm is active
+
+    // ================================================================
+    //  SYSTEM ALARMS  (0001 – 0099)
+    // ================================================================
+    Alarm_0001          : BOOL;     // PLC heartbeat not toggling — HMI watchdog triggered
+    Alarm_0002          : BOOL;     // Emergency stop input active
+    Alarm_0003          : BOOL;     // PLC task cycle time overrun detected
+    Alarm_0005          : BOOL;     // No operator logged in (when login is required to run)
+
+    // ================================================================
+    //  AREA 1 — SAFETY
+    // ================================================================
+    Alarm_1000          : BOOL;     // E-Stop circuit open (NC contact: bA1_EStop = FALSE)
+    Alarm_1010          : BOOL;     // Safety Door — Open (bA1_SafetyDoor = FALSE)
+
+    // ================================================================
+    //  AREA 1 — HEATERS  (1100 – 1149)
+    //  Each heater has 3 fault bits: NotHeating | OverTemp | UnderTemp
+    // ================================================================
+    Alarm_1100          : BOOL;     // Mandril Heater — Not heating (element/circuit fault)
+    Alarm_1101          : BOOL;     // Mandril Heater — Over temperature (>= rMaxTemp)
+    Alarm_1102          : BOOL;     // Mandril Heater — Under temperature / sensor loss (<= rMinTemp)
+
+    Alarm_1103          : BOOL;     // Left Clamp Heater — Not heating (element/circuit fault)
+    Alarm_1104          : BOOL;     // Left Clamp Heater — Over temperature (>= rMaxTemp)
+    Alarm_1105          : BOOL;     // Left Clamp Heater — Under temperature / sensor loss (<= rMinTemp)
+
+    Alarm_1106          : BOOL;     // Right Clamp Heater — Not heating (element/circuit fault)
+    Alarm_1107          : BOOL;     // Right Clamp Heater — Over temperature (>= rMaxTemp)
+    Alarm_1108          : BOOL;     // Right Clamp Heater — Under temperature / sensor loss (<= rMinTemp)
+
+    // ================================================================
+    //  AREA 1 — MOTORS  (1150 – 1199)
+    // ================================================================
+    Alarm_1150          : BOOL;     // Mandril Spindle — Drive / motor fault
+    Alarm_1151          : BOOL;     // Vacuum Motor    — Drive / motor fault
+    Alarm_1152          : BOOL;     // Shirt Disc      — Drive / motor fault
+    Alarm_1153          : BOOL;     // Right Clamp Servo — Drive / motor fault
+    Alarm_1154          : BOOL;     // Left Clamp Servo  — Drive / motor fault
+    Alarm_1155          : BOOL;     // Right Clamp Servo — Over-travel before reaching the pressure setpoint
+    Alarm_1156          : BOOL;     // Left Clamp Servo  — Over-travel before reaching the pressure setpoint
+    Alarm_1160          : BOOL;     // Recipe size has no row in the clamp geometry table
+
+    // ================================================================
+    //  AREA 1 — INACTIVITY  (1200)
+    // ================================================================
+    Alarm_1200          : BOOL;     // Heaters off due to inactivity (20 min no activity)
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

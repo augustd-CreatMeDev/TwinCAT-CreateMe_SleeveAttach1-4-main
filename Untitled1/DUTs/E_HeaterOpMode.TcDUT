@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_HeaterOpMode" Id="{B2C3D4E5-F6A7-48BB-CC01-DD3344556677}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+TYPE E_HeaterOpMode :
+(
+    AUTO   := 0,    // Heater driven by state machine (program / PLC control)
+    MANUAL := 1     // Heater driven by HMI input bHMI_HeaterOn
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

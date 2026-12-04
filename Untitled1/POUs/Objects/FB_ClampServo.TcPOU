@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_ClampServo" Id="{c5d6e7f8-1a2b-4c3d-8e9f-0a1b2c3d4e5f}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_ClampServo  —  Clamp sequence for one linear clamp servo
+================================================================================
+  Drives one FB_Motor (SERVO, linear, user units = mm).  Home = 0 mm; positive
+  = toward the mandril.  Place the call BEFORE the FB_Motor call in the same scan.
+
+  Clamp  (bCmd_Clamp = TRUE):
+    1 RAPID  : MC_MoveAbsolute to rApproachPos at rRapidSpeed
+    2 SLOW   : jog toward the mandril at rSlowSpeed until |torque| >= rTorqueSP
+               (rMaxTravel over-run => bFault_OverTravel)
+    3 AT_PRESSURE : motor stopped, position held; bAtPressure = TRUE.
+                    The caller times the dwell.
+  Unclamp (bCmd_Clamp = FALSE, from any clamp state):
+    stop, then MC_MoveAbsolute back to 0 mm at rRapidSpeed.
+  bCmd_Return (level) also sends an idle clamp back to 0 mm if it is displaced.
+
+  WIRING (FB_ObjectMapping_Area1):
+    bCmd_MoveAbs / rCmd_Position → FB_Motor.bCmd_MoveAbs / rCmd_Position
+    rCmd_Velocity                → FB_Motor.rCmd_Velocity
+    rFeedrate                    → FB_Motor.rManualFeedrate
+    bActive                      → forces the motor to AUTO while a sequence runs
+================================================================================
+*)
+FUNCTION_BLOCK FB_ClampServo
+VAR_INPUT
+    bEnable         : BOOL;
+    bCmd_Clamp      : BOOL;     // Level: TRUE = clamp, FALSE = unclamp
+    bCmd_Return     : BOOL;     // Level: return an idle, displaced clamp to 0 mm
+    bStop           : BOOL;     // TRUE: start no new motion (area homing stop)
+    bResetFault     : BOOL;     // Rising edge: clear over-travel fault
+    rApproachPos    : LREAL;    // mm: end of the rapid move / start of the slow approach
+    rRapidSpeed     : LREAL;    // mm/s
+    rSlowSpeed      : LREAL;    // mm/s
+    rTorqueSP       : LREAL;    // Drive torque units (pressure setpoint x scale)
+    rMaxTravel      : LREAL;    // mm: over-travel limit during the slow approach
+    rPosTolerance   : LREAL := 0.5;     // mm
+    rActualPos      : LREAL;    // FB_Motor.rActualPosition
+    rActualTorque   : LREAL;    // FB_Motor.rActualTorque
+    eMotorState     : E_MotorState;     // FB_Motor.eState
+    bMotorFault     : BOOL;     // FB_Motor.bFault
+END_VAR
+VAR_OUTPUT
+    bCmd_MoveAbs    : BOOL;     // One-scan pulse
+    rCmd_Position   : LREAL;
+    rCmd_Velocity   : LREAL;
+    rFeedrate       : LREAL;
+    bActive         : BOOL;     // A sequence is running or clamp is commanded
+    bAtHome         : BOOL;     // At 0 mm and stopped
+    bAtPressure     : BOOL;     // Clamped at the torque setpoint
+    bBusy           : BOOL;     // Moving (rapid, slow or return)
+    bFault_OverTravel : BOOL;
+    nState          : INT;
+END_VAR
+VAR
+    _rtResetFault   : R_TRIG;
+    _tonTorque      : TON;      // Debounce on the torque threshold
+    _tonRetry       : TON;      // Re-issues a MoveAbs the motor did not accept
+    _bMoveSeen      : BOOL;     // Motor entered POSITIONING for the current move
+    _bPulse         : BOOL;
+END_VAR
+VAR CONSTANT
+    ST_HOME         : INT := 0;
+    ST_RAPID        : INT := 10;
+    ST_SLOW         : INT := 20;
+    ST_AT_PRESSURE  : INT := 30;
+    ST_RETURN_WAIT  : INT := 40;    // Waiting for the motor to stop before returning
+    ST_RETURN       : INT := 50;
+    ST_FAULT        : INT := 90;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[_rtResetFault(CLK := bResetFault);
+_bPulse := FALSE;
+rCmd_Velocity := 0.0;
+
+IF NOT bEnable OR bMotorFault THEN
+    nState := ST_HOME;
+    bFault_OverTravel := FALSE;
+END_IF
+
+CASE nState OF
+
+    ST_HOME:
+        _bMoveSeen := FALSE;
+        _tonRetry(IN := FALSE);
+        IF bEnable AND NOT bStop AND eMotorState = E_MotorState.STANDBY THEN
+            IF bCmd_Clamp THEN
+                IF ABS(rActualPos - rApproachPos) <= rPosTolerance THEN
+                    nState := ST_SLOW;      // Already at the approach point
+                ELSE
+                    rCmd_Position := rApproachPos;
+                    _bPulse       := TRUE;
+                    nState        := ST_RAPID;
+                END_IF
+            ELSIF bCmd_Return AND ABS(rActualPos) > rPosTolerance THEN
+                rCmd_Position := 0.0;
+                _bPulse       := TRUE;
+                nState        := ST_RETURN;
+            END_IF
+        END_IF
+
+    ST_RAPID:
+        rCmd_Position := rApproachPos;
+        IF eMotorState = E_MotorState.POSITIONING THEN
+            _bMoveSeen := TRUE;
+        END_IF
+        _tonRetry(IN := NOT _bMoveSeen, PT := T#1S);
+        IF _bMoveSeen AND eMotorState = E_MotorState.STANDBY THEN
+            _bMoveSeen := FALSE;
+            IF bCmd_Clamp THEN
+                nState := ST_SLOW;
+            ELSE
+                nState := ST_RETURN_WAIT;
+            END_IF
+        ELSIF _tonRetry.Q THEN
+            _tonRetry(IN := FALSE);
+            _bPulse := TRUE;
+        END_IF
+
+    ST_SLOW:
+        rCmd_Velocity := ABS(rSlowSpeed);
+        _tonTorque(IN := rTorqueSP > 0.0 AND ABS(rActualTorque) >= rTorqueSP, PT := T#50MS);
+        IF NOT bCmd_Clamp THEN
+            rCmd_Velocity := 0.0;
+            nState := ST_RETURN_WAIT;
+        ELSIF _tonTorque.Q THEN
+            rCmd_Velocity := 0.0;
+            nState := ST_AT_PRESSURE;
+        ELSIF rActualPos >= rMaxTravel THEN
+            rCmd_Velocity := 0.0;
+            bFault_OverTravel := TRUE;
+            nState := ST_FAULT;
+        END_IF
+
+    ST_AT_PRESSURE:
+        _tonTorque(IN := FALSE);
+        IF NOT bCmd_Clamp THEN
+            nState := ST_RETURN_WAIT;
+        END_IF
+
+    ST_RETURN_WAIT:
+        _tonTorque(IN := FALSE);
+        IF eMotorState = E_MotorState.STANDBY THEN
+            rCmd_Position := 0.0;
+            _bPulse       := TRUE;
+            _bMoveSeen    := FALSE;
+            _tonRetry(IN := FALSE);
+            nState        := ST_RETURN;
+        END_IF
+
+    ST_RETURN:
+        rCmd_Position := 0.0;
+        IF eMotorState = E_MotorState.POSITIONING THEN
+            _bMoveSeen := TRUE;
+        END_IF
+        _tonRetry(IN := NOT _bMoveSeen, PT := T#1S);
+        IF _bMoveSeen AND eMotorState = E_MotorState.STANDBY THEN
+            _bMoveSeen := FALSE;
+            nState := ST_HOME;
+        ELSIF _tonRetry.Q THEN
+            _tonRetry(IN := FALSE);
+            _bPulse := TRUE;
+        END_IF
+
+    ST_FAULT:
+        IF _rtResetFault.Q THEN
+            bFault_OverTravel := FALSE;
+            nState := ST_RETURN_WAIT;
+        END_IF
+
+END_CASE
+
+bCmd_MoveAbs := _bPulse;
+rFeedrate    := ABS(rRapidSpeed);
+bAtHome      := (nState = ST_HOME) AND ABS(rActualPos) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
+bAtPressure  := (nState = ST_AT_PRESSURE);
+bBusy        := (nState = ST_RAPID) OR (nState = ST_SLOW) OR (nState = ST_RETURN_WAIT) OR (nState = ST_RETURN);
+bActive      := (nState <> ST_HOME) OR (bCmd_Clamp AND bEnable);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

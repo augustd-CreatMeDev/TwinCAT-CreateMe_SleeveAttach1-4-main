@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_ObjectMapping_Area1" Id="{a1003001-0001-4001-8001-000000000001}" SpecialFunc="None">
+    <Declaration><![CDATA[(*===========================================================================
+  FB_ObjectMapping_Area1  —  Area 1 (Sleeve Attach 1.4) Device FB Calls
+===========================================================================
+  Calls all Area 1 device function blocks (heaters, motors, axis homing),
+  wires physical I/O, and computes area-level fault / ready status.
+  Called every scan from FB_ProcessArea1, AFTER the state machine has
+  set the SM command bits for this scan.
+
+  VAR_INPUT parameters are computed and passed in by FB_ProcessArea1 so
+  that this FB remains purely concerned with I/O and device execution.
+===========================================================================*)
+FUNCTION_BLOCK FB_ObjectMapping_Area1
+VAR_INPUT
+    bForceAuto    : BOOL;   // GVL_Area1.bAreaAutoMode OR GVL_System.bAutoMode
+    bResetFaults  : BOOL;   // GVL_Area1.bCmdAreaReset OR GVL_System.bCmdResetFaults
+    bIsHoming     : BOOL;   // GVL_Area1.fbHomeArea1.bIsHoming
+    bCycleRunning : BOOL;   // GVL_Area1.bCycleRunning
+    bInactivity   : BOOL;   // GVL_Area1.bInactivity
+END_VAR
+VAR
+    bSafe                 : BOOL;               // bAreaEnable AND E-Stop healthy (NC: FALSE = E-Stop tripped)
+    bMtrForceAuto         : BOOL;               // Motors are driven by the SM / homing, not by the HMI
+    fbHomeSpindle         : FB_AxisHome;        // Mandril spindle cam homing
+    fbHomeShirtDisc       : FB_AxisHome;        // Shirt disc cam homing
+    _rSpindleSpeedUps     : LREAL;              // Recipe spindle speed in encoder units/s
+    _rShirtDiscSpeedUps   : LREAL;              // Recipe shirt disc speed in encoder units/s
+    _bClampCmd            : BOOL;               // Clamp command (process or HMI)
+    _bClampReturn         : BOOL;               // Return idle clamps to 0 mm
+    _rTorqueSP            : LREAL;              // Clamp torque setpoint (pressure setpoint x scale)
+    _rRightApproach       : LREAL;              // Right clamp approach point (mm)
+    _rLeftApproach        : LREAL;              // Left clamp approach point (mm)
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// E-Stop interlock: bA1_EStop is NC — FALSE means E-Stop circuit is open (tripped)
+bSafe := GVL_Area1.bAreaEnable AND GVL_IO.bA1_EStop;
+
+// Heater power is on only while the area is safe
+GVL_IO.bA1_Htr_Power := bSafe;
+
+// Abort active cycle immediately on E-Stop
+IF NOT GVL_IO.bA1_EStop AND GVL_Area1.bCycleRunning THEN
+    GVL_Area1.bCmdAbortProcess := TRUE;
+END_IF
+
+bMtrForceAuto := bForceAuto OR bIsHoming OR bCycleRunning;
+
+// ============================================================================
+// HEATERS
+// Setpoints wired live from active recipe edit buffer.
+// Mandril SP is switched by the SM (Load ↔ Bond) via rSM_HtrMandril_SP.
+// ============================================================================
+
+GVL_Area1.fbHtr_Mandril(
+    bEnable         := bSafe AND GVL_Area1.bHtr_Mandril_Enable AND NOT bIsHoming AND NOT bInactivity,
+    eOpMode         := GVL_Area1.eHtr_Mandril_OpMode,
+    bForceAuto      := bForceAuto,
+    rSetpoint       := GVL_Area1.rSM_HtrMandril_SP,
+    rBand_Below     := 1.0,
+    rBand_Above     := 2.0,
+    rActualTemp     := GVL_IO.rA1_HtrMandril_Temp,
+    bHMI_HeaterOn   := GVL_Area1.bHtr_Mandril_HMI_HeaterOn,
+    bResetFault     := bResetFaults);
+
+GVL_Area1.fbHtr_LeftClamp(
+    bEnable         := bSafe AND GVL_Area1.bHtr_LeftClamp_Enable AND NOT bIsHoming AND NOT bInactivity,
+    eOpMode         := GVL_Area1.eHtr_LeftClamp_OpMode,
+    bpwmMode        := TRUE,
+    rKp             := 4.0,          // Slightly softer approach to reduce carryover overshoot
+    rKi             := 0.0030,      // Keep maintenance strong with less stored demand
+    rKd             := 1.8,         // More damping during approach
+    tPwmPeriod      := T#2S,         // Shorter PWM packet to reduce heat injection per cycle
+    rPidStartBand   := 15.0,         // Start PID earlier so thermal mass can be caught sooner
+    bForceAuto      := bForceAuto,
+    rSetpoint       := GVL_Recipe.stEditRecipe_A1.rLeftClampHeat,
+    rBand_Below     := 1.0,
+    rBand_Above     := 2.0,
+    rActualTemp     := GVL_IO.rA1_HtrLeftClamp_Temp,
+    bHMI_HeaterOn   := GVL_Area1.bHtr_LeftClamp_HMI_HeaterOn,
+    bResetFault     := bResetFaults);
+
+GVL_Area1.fbHtr_RightClamp(
+    bEnable         := bSafe AND GVL_Area1.bHtr_RightClamp_Enable AND NOT bIsHoming AND NOT bInactivity,
+    eOpMode         := GVL_Area1.eHtr_RightClamp_OpMode,
+    bpwmMode        := TRUE,
+    rKp             := 3.0,          // Restored climb authority — 2.5 stalled before SP
+    rKi             := 0.0030,       // Restored for SP maintenance
+    rKd             := 2.8,          // Pulled back slightly — 3.2 was braking too hard to reach SP
+    tPwmPeriod      := T#2S,
+    rPidStartBand   := 20.0,
+    bForceAuto      := bForceAuto,
+    rSetpoint       := GVL_Recipe.stEditRecipe_A1.rRightClampHeat,
+    rBand_Below     := 1.0,
+    rBand_Above     := 2.0,
+    rActualTemp     := GVL_IO.rA1_HtrRightClamp_Temp,
+    bHMI_HeaterOn   := GVL_Area1.bHtr_RightClamp_HMI_HeaterOn,
+    bResetFault     := bResetFaults);
+
+// ── Heater SSR outputs ───────────────────────────────────────────────────────
+GVL_IO.bA1_HtrMandril_SSR    := GVL_Area1.fbHtr_Mandril.bOut_Heater;
+GVL_IO.bA1_HtrLeftClamp_SSR  := GVL_Area1.fbHtr_LeftClamp.bOut_Heater;
+GVL_IO.bA1_HtrRightClamp_SSR := GVL_Area1.fbHtr_RightClamp.bOut_Heater;
+
+// ============================================================================
+// ROTARY AXIS HOMING (cam switch) — Mandril Spindle and Shirt Disc
+// ============================================================================
+fbHomeSpindle(
+    Axis          := GVL_Area1.AxisRef_MandrilSpindle,
+    bCmdHome      := GVL_Area1.fbHomeArea1.bCmdSpindleHome,
+    bCamIn        := GVL_IO.bA1_Mandil_HomeIn,
+    rHomeOffset   := GVL_Area1.rSpindleHomeOffset,
+    rHomeFeedrate := GVL_Area1.rSpindleHomeFeedrate);
+GVL_Area1.bSpindleHomed     := fbHomeSpindle.bHomed;
+GVL_Area1.bSpindleHomeFault := fbHomeSpindle.bFault;
+
+fbHomeShirtDisc(
+    Axis          := GVL_Area1.AxisRef_ShirtDisc,
+    bCmdHome      := GVL_Area1.fbHomeArea1.bCmdShirtDiscHome,
+    bCamIn        := GVL_IO.bA1_ShirtDisc_HomeIn,
+    rHomeOffset   := GVL_Area1.rShirtDiscHomeOffset,
+    rHomeFeedrate := GVL_Area1.rShirtDiscHomeFeedrate);
+GVL_Area1.bShirtDiscHomed     := fbHomeShirtDisc.bHomed;
+GVL_Area1.bShirtDiscHomeFault := fbHomeShirtDisc.bFault;
+
+// During homing the HMI jog buttons must not interfere with the SM / homing velocity
+IF bIsHoming THEN
+    GVL_Area1.bMtr_MandrilSpindle_HMI_JogPos := FALSE;
+    GVL_Area1.bMtr_MandrilSpindle_HMI_JogNeg := FALSE;
+    GVL_Area1.bMtr_ShirtDisc_HMI_JogPos      := FALSE;
+    GVL_Area1.bMtr_ShirtDisc_HMI_JogNeg      := FALSE;
+    GVL_Area1.bMtr_RightClamp_HMI_JogPos     := FALSE;
+    GVL_Area1.bMtr_RightClamp_HMI_JogNeg     := FALSE;
+    GVL_Area1.bMtr_LeftClamp_HMI_JogPos      := FALSE;
+    GVL_Area1.bMtr_LeftClamp_HMI_JogNeg      := FALSE;
+END_IF
+
+// ============================================================================
+// MOTORS
+// ============================================================================
+
+// Recipe RPM → encoder units/s
+_rSpindleSpeedUps   := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed * GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev / 60.0;
+_rShirtDiscSpeedUps := GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed      * GVL_Area1.rMtr_ShirtDisc_UnitsPerRev      / 60.0;
+
+// ── Mandril Spindle ──────────────────────────────────────────────────────────
+GVL_Area1.fbMtr_MandrilSpindle(
+    Axis            := GVL_Area1.AxisRef_MandrilSpindle,
+    bEnable         := bSafe AND GVL_Area1.bMtr_MandrilSpindle_Enable,
+    eMotorType      := E_MotorType.SERVO,
+    rUnitsPerRev    := GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev,
+    eOpMode         := GVL_Area1.eMtr_MandrilSpindle_OpMode,
+    bForceAuto      := bMtrForceAuto,
+    bCmd_Run        := FALSE,                  // Spindle never runs continuously in AUTO — step / jog only
+    bCmd_Step       := GVL_Area1.bSM_Spindle_Step,
+    rCmd_StepDistance := GVL_Area1.rSM_Spindle_StepDist,
+    // Homing approach uses the slow home feedrate so the cam window is never missed between PLC scans.
+    rCmd_Velocity   := SEL(fbHomeSpindle.bApproach,
+                           SEL(GVL_Area1.bSM_Spindle_Jog, 0.0, _rSpindleSpeedUps),
+                           ABS(GVL_Area1.rSpindleHomeFeedrate)),
+    rManualFeedrate := _rSpindleSpeedUps,
+    bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
+    rStepIncrement  := GVL_Area1.rMtr_MandrilSpindle_StepDeg,
+    bHMI_Run        := GVL_Area1.bMtr_MandrilSpindle_HMI_Run,
+    bHMI_JogPos     := GVL_Area1.bMtr_MandrilSpindle_HMI_JogPos,
+    bHMI_JogNeg     := GVL_Area1.bMtr_MandrilSpindle_HMI_JogNeg,
+    bHMI_StepPos    := GVL_Area1.bMtr_MandrilSpindle_HMI_StepPos,
+    bHMI_StepNeg    := GVL_Area1.bMtr_MandrilSpindle_HMI_StepNeg,
+    bHMI_MoveAbs    := GVL_Area1.bMtr_MandrilSpindle_HMI_MoveAbs,
+    rHMI_TargetPos  := GVL_Area1.rMtr_MandrilSpindle_HMI_TargetPos,
+    bForceZeroPosition := fbHomeSpindle.bForceZero,
+    bResetFault     := bResetFaults);
+GVL_IO.bA1_Mtr_Disable := NOT GVL_Area1.fbMtr_MandrilSpindle.bAxisPowered;
+
+// ── Shirt Disc (mirrors the Mandril Spindle) ─────────────────────────────────
+GVL_Area1.fbMtr_ShirtDisc(
+    Axis            := GVL_Area1.AxisRef_ShirtDisc,
+    bEnable         := bSafe AND GVL_Area1.bMtr_ShirtDisc_Enable,
+    eMotorType      := E_MotorType.SERVO,
+    rUnitsPerRev    := GVL_Area1.rMtr_ShirtDisc_UnitsPerRev,
+    eOpMode         := GVL_Area1.eMtr_ShirtDisc_OpMode,
+    bForceAuto      := bMtrForceAuto,
+    bCmd_Run        := FALSE,
+    bCmd_Step       := GVL_Area1.bSM_ShirtDisc_Step,
+    rCmd_StepDistance := GVL_Area1.rSM_ShirtDisc_StepDist,
+    rCmd_Velocity   := SEL(fbHomeShirtDisc.bApproach,
+                           SEL(GVL_Area1.bSM_ShirtDisc_Jog, 0.0, _rShirtDiscSpeedUps),
+                           ABS(GVL_Area1.rShirtDiscHomeFeedrate)),
+    rManualFeedrate := _rShirtDiscSpeedUps,
+    bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
+    rStepIncrement  := GVL_Area1.rMtr_ShirtDisc_StepDeg,
+    bHMI_Run        := GVL_Area1.bMtr_ShirtDisc_HMI_Run,
+    bHMI_JogPos     := GVL_Area1.bMtr_ShirtDisc_HMI_JogPos,
+    bHMI_JogNeg     := GVL_Area1.bMtr_ShirtDisc_HMI_JogNeg,
+    bHMI_StepPos    := GVL_Area1.bMtr_ShirtDisc_HMI_StepPos,
+    bHMI_StepNeg    := GVL_Area1.bMtr_ShirtDisc_HMI_StepNeg,
+    bHMI_MoveAbs    := GVL_Area1.bMtr_ShirtDisc_HMI_MoveAbs,
+    rHMI_TargetPos  := GVL_Area1.rMtr_ShirtDisc_HMI_TargetPos,
+    bForceZeroPosition := fbHomeShirtDisc.bForceZero,
+    bResetFault     := bResetFaults);
+
+// ── Right Clamp servo (linear — rUnitsPerRev = 0 keeps all values in user units) ──
+// The process (bSM_Clamp) drives the clamps in AUTO; the HMI clamp bits count only in manual.
+IF bMtrForceAuto THEN
+    GVL_Area1.bClamp_HMI_Clamp  := FALSE;
+    GVL_Area1.bClamp_HMI_Return := FALSE;
+END_IF
+IF GVL_Area1.fbClamp_Right.bAtHome AND GVL_Area1.fbClamp_Left.bAtHome THEN
+    GVL_Area1.bClamp_HMI_Return := FALSE;
+END_IF
+_bClampCmd    := GVL_Area1.bSM_Clamp OR GVL_Area1.bClamp_HMI_Clamp;
+_bClampReturn := bMtrForceAuto OR GVL_Area1.bClamp_HMI_Return;   // AUTO / homing: idle clamps always sit at 0 mm
+_rTorqueSP    := GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Clamp.rTorquePerPressure;
+_rRightApproach := SEL(GVL_Area1.bCycleRunning, GVL_Clamp.rManualApproachMm, GVL_Area1.rSM_RightApproach);
+_rLeftApproach  := SEL(GVL_Area1.bCycleRunning, GVL_Clamp.rManualApproachMm, GVL_Area1.rSM_LeftApproach);
+
+GVL_Area1.fbClamp_Right(
+    bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
+    bCmd_Clamp      := _bClampCmd,
+    bCmd_Return     := _bClampReturn,
+    bStop           := GVL_Area1.fbHomeArea1.bStopMotors,
+    bResetFault     := bResetFaults,
+    rApproachPos    := _rRightApproach,
+    rRapidSpeed     := GVL_Clamp.rRapidSpeed,
+    rSlowSpeed      := GVL_Clamp.rSlowSpeed,
+    rTorqueSP       := _rTorqueSP,
+    rMaxTravel      := GVL_Clamp.rMaxTravel,
+    rPosTolerance   := GVL_Clamp.rPosTolerance,
+    rActualPos      := GVL_Area1.fbMtr_RightClamp.rActualPosition,
+    rActualTorque   := GVL_Area1.fbMtr_RightClamp.rActualTorque,
+    eMotorState     := GVL_Area1.fbMtr_RightClamp.eState,
+    bMotorFault     := GVL_Area1.fbMtr_RightClamp.bFault);
+
+GVL_Area1.fbClamp_Left(
+    bEnable         := bSafe AND GVL_Area1.bMtr_LeftClamp_Enable,
+    bCmd_Clamp      := _bClampCmd,
+    bCmd_Return     := _bClampReturn,
+    bStop           := GVL_Area1.fbHomeArea1.bStopMotors,
+    bResetFault     := bResetFaults,
+    rApproachPos    := _rLeftApproach,
+    rRapidSpeed     := GVL_Clamp.rRapidSpeed,
+    rSlowSpeed      := GVL_Clamp.rSlowSpeed,
+    rTorqueSP       := _rTorqueSP,
+    rMaxTravel      := GVL_Clamp.rMaxTravel,
+    rPosTolerance   := GVL_Clamp.rPosTolerance,
+    rActualPos      := GVL_Area1.fbMtr_LeftClamp.rActualPosition,
+    rActualTorque   := GVL_Area1.fbMtr_LeftClamp.rActualTorque,
+    eMotorState     := GVL_Area1.fbMtr_LeftClamp.eState,
+    bMotorFault     := GVL_Area1.fbMtr_LeftClamp.bFault);
+
+// ── Right Clamp servo ──
+GVL_Area1.fbMtr_RightClamp(
+    Axis            := GVL_Area1.AxisRef_RightClamp,
+    bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
+    eMotorType      := E_MotorType.SERVO,
+    eOpMode         := GVL_Area1.eMtr_RightClamp_OpMode,
+    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Right.bActive,
+    rCmd_Velocity   := GVL_Area1.fbClamp_Right.rCmd_Velocity,
+    bCmd_MoveAbs    := GVL_Area1.fbClamp_Right.bCmd_MoveAbs,
+    rCmd_Position   := GVL_Area1.fbClamp_Right.rCmd_Position,
+    rManualFeedrate := SEL(GVL_Area1.fbClamp_Right.bActive, GVL_Area1.rMtr_RightClamp_Feedrate, GVL_Area1.fbClamp_Right.rFeedrate),
+    bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
+    rStepIncrement  := GVL_Area1.rMtr_RightClamp_StepDeg,
+    bHMI_JogPos     := GVL_Area1.bMtr_RightClamp_HMI_JogPos,
+    bHMI_JogNeg     := GVL_Area1.bMtr_RightClamp_HMI_JogNeg,
+    bHMI_StepPos    := GVL_Area1.bMtr_RightClamp_HMI_StepPos,
+    bHMI_StepNeg    := GVL_Area1.bMtr_RightClamp_HMI_StepNeg,
+    bHMI_MoveAbs    := GVL_Area1.bMtr_RightClamp_HMI_MoveAbs,
+    rHMI_TargetPos  := GVL_Area1.rMtr_RightClamp_HMI_TargetPos,
+    bResetFault     := bResetFaults);
+
+// ── Left Clamp servo ─────────────────────────────────────────────────────────
+GVL_Area1.fbMtr_LeftClamp(
+    Axis            := GVL_Area1.AxisRef_LeftClamp,
+    bEnable         := bSafe AND GVL_Area1.bMtr_LeftClamp_Enable,
+    eMotorType      := E_MotorType.SERVO,
+    eOpMode         := GVL_Area1.eMtr_LeftClamp_OpMode,
+    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Left.bActive,
+    rCmd_Velocity   := GVL_Area1.fbClamp_Left.rCmd_Velocity,
+    bCmd_MoveAbs    := GVL_Area1.fbClamp_Left.bCmd_MoveAbs,
+    rCmd_Position   := GVL_Area1.fbClamp_Left.rCmd_Position,
+    rManualFeedrate := SEL(GVL_Area1.fbClamp_Left.bActive, GVL_Area1.rMtr_LeftClamp_Feedrate, GVL_Area1.fbClamp_Left.rFeedrate),
+    bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
+    rStepIncrement  := GVL_Area1.rMtr_LeftClamp_StepDeg,
+    bHMI_JogPos     := GVL_Area1.bMtr_LeftClamp_HMI_JogPos,
+    bHMI_JogNeg     := GVL_Area1.bMtr_LeftClamp_HMI_JogNeg,
+    bHMI_StepPos    := GVL_Area1.bMtr_LeftClamp_HMI_StepPos,
+    bHMI_StepNeg    := GVL_Area1.bMtr_LeftClamp_HMI_StepNeg,
+    bHMI_MoveAbs    := GVL_Area1.bMtr_LeftClamp_HMI_MoveAbs,
+    rHMI_TargetPos  := GVL_Area1.rMtr_LeftClamp_HMI_TargetPos,
+    bResetFault     := bResetFaults);
+
+// Clear HMI jog / run bits when a servo is disabled — prevents a button staying latched
+IF GVL_Area1.fbMtr_MandrilSpindle.eState = E_MotorState.DISABLED THEN
+    GVL_Area1.bMtr_MandrilSpindle_HMI_JogPos := FALSE;
+    GVL_Area1.bMtr_MandrilSpindle_HMI_JogNeg := FALSE;
+    GVL_Area1.bMtr_MandrilSpindle_HMI_Run    := FALSE;
+END_IF
+IF GVL_Area1.fbMtr_ShirtDisc.eState = E_MotorState.DISABLED THEN
+    GVL_Area1.bMtr_ShirtDisc_HMI_JogPos := FALSE;
+    GVL_Area1.bMtr_ShirtDisc_HMI_JogNeg := FALSE;
+    GVL_Area1.bMtr_ShirtDisc_HMI_Run    := FALSE;
+END_IF
+IF GVL_Area1.fbMtr_RightClamp.eState = E_MotorState.DISABLED THEN
+    GVL_Area1.bMtr_RightClamp_HMI_JogPos := FALSE;
+    GVL_Area1.bMtr_RightClamp_HMI_JogNeg := FALSE;
+END_IF
+IF GVL_Area1.fbMtr_LeftClamp.eState = E_MotorState.DISABLED THEN
+    GVL_Area1.bMtr_LeftClamp_HMI_JogPos := FALSE;
+    GVL_Area1.bMtr_LeftClamp_HMI_JogNeg := FALSE;
+END_IF
+
+// ── Vacuum Motor (VFD) ───────────────────────────────────────────────────────
+// ON in AUTO during a cycle; OFF during inactivity and homing.
+// AUTO speed: loading % while the safety door is open, auto % once it is closed.
+GVL_Area1.fbMtr_Vacuum(
+    Axis            := GVL_Area1.AxisRef_Vacuum,
+    bEnable         := bSafe AND GVL_Area1.bMtr_Vacuum_Enable,
+    eMotorType      := E_MotorType.ON_OFF,
+    eOpMode         := GVL_Area1.eMtr_Vacuum_OpMode,
+    bForceAuto      := bMtrForceAuto,
+    bCmd_Run        := bForceAuto AND NOT bInactivity,
+    bCmd_Stop       := bIsHoming OR bInactivity,
+    rCmd_Speed      := SEL(GVL_IO.bA1_SafetyDoor,
+                           GVL_Recipe.stEditRecipe_A1.rVacuumLoadingPct,
+                           GVL_Recipe.stEditRecipe_A1.rVacuumAutoPct),
+    rHMI_Speed      := GVL_Area1.rMtr_Vacuum_HMI_Speed,
+    rSpeedFeedback  := GVL_IO.rA1_Vacuum_SpeedFb,
+    bHMI_Run        := GVL_Area1.bMtr_Vacuum_HMI_Run,
+    bResetFault     := bResetFaults);
+GVL_IO.bA1_Vacuum_Out := GVL_Area1.fbMtr_Vacuum.bOut_Run;
+GVL_IO.nA1_Vacuum_SpeedCmd_Raw := REAL_TO_INT(GVL_Area1.fbMtr_Vacuum.rOut_Speed * 327.67);
+// Clear HMI run bit when vacuum is forced to AUTO or disabled — prevents button staying latched
+IF GVL_Area1.fbMtr_Vacuum.eState = E_MotorState.DISABLED
+   OR bForceAuto OR bIsHoming OR bCycleRunning THEN
+    GVL_Area1.bMtr_Vacuum_HMI_Run := FALSE;
+END_IF
+
+// ============================================================================
+// AREA STATUS
+// ============================================================================
+
+GVL_Area1.bAreaFault := GVL_Area1.fbHtr_Mandril.bFault OR GVL_Area1.fbHtr_LeftClamp.bFault
+                       OR GVL_Area1.fbHtr_RightClamp.bFault
+                       OR GVL_Area1.fbMtr_MandrilSpindle.bFault OR GVL_Area1.fbMtr_ShirtDisc.bFault
+                       OR GVL_Area1.fbMtr_RightClamp.bFault     OR GVL_Area1.fbMtr_LeftClamp.bFault
+                       OR GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel
+                       OR GVL_Area1.fbMtr_Vacuum.bFault
+                       OR NOT GVL_IO.bA1_EStop;
+
+GVL_Area1.bAreaReady := NOT GVL_Area1.bAreaFault AND GVL_Area1.bAreaEnable;
+
+// Air supply ON when area is enabled and E-Stop circuit is healthy (NC contact closed).
+// The E-Stop safety relay also physically removes power from this valve in hardware.
+GVL_IO.bA1_AirSupply_Out := GVL_IO.bA1_EStop AND GVL_Area1.bAreaEnable;
+GVL_IO.bA1_Buzzer        := GVL_Area1.bSM_Buzzer;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

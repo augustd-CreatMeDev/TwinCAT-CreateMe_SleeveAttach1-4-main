@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <DUT Name="ST_Recipe" Id="{A1B2C3D4-E5F6-4789-ABCD-EF0123456789}">
+    <Declaration><![CDATA[TYPE ST_Recipe :
+STRUCT
+    sName              : STRING(40) := 'New Recipe';    (* Recipe name / identifier *)
+    sSize              : STRING(40) := '';               (* Product size / variant   *)
+    sMaterial          : STRING(40) := '';               (* Sleeve material          *)
+    sColor             : STRING(40) := '';               (* Product colour           *)
+    rMandrilLoadHeat   : REAL := 0.0;                   (* Mandril Loading heat setpoint  [°C] *)
+    rMandrilBondHeat   : REAL := 0.0;                   (* Mandril Bonding heat setpoint  [°C] *)
+    rLeftClampHeat     : REAL := 0.0;                   (* Left Clamp heat setpoint       [°C] *)
+    rRightClampHeat    : REAL := 0.0;                   (* Right Clamp heat setpoint      [°C] *)
+    rPressTime           : REAL := 0.0;                   (* Press time                     [s]  *)
+    rMandrilSpindleSpeed : REAL := 0.0;                   (* Mandril spindle speed          [RPM] *)
+    rMandrilIndexDegrees : REAL := 0.0;                   (* Mandril index rotation         [deg] *)
+    rShirtDiscSpeed      : REAL := 0.0;                   (* Shirt disc speed               [RPM] *)
+    rShirtDiscIndexDegrees : REAL := 0.0;                 (* Shirt disc index rotation      [deg] *)
+    rPressureSetpoint    : REAL := 0.0;                   (* Press pressure setpoint        [regulator units] *)
+    rVacuumLoadingPct    : REAL := 0.0;                   (* Vacuum speed while loading (safety door open)  [%] *)
+    rVacuumAutoPct       : REAL := 0.0;                   (* Vacuum speed in AUTO (safety door closed)      [%] *)
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

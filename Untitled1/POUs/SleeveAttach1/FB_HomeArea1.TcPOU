@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_HomeArea1" Id="{b1a20001-4e9c-4c1a-9d31-000000000001}" SpecialFunc="None">
+    <Declaration><![CDATA[(*================================================================================
+  FB_HomeArea1  —  Homing State Machine for Area 1 (Sleeve Attach 1.4)
+================================================================================
+  Trigger A:  Area in Manual mode  AND  HMI home button pressed (rising edge).
+  Trigger B:  System machine-home command (GVL_System.bCmdMachineHome).
+  Trigger C:  HMI Abort Process active  AND  both 2-hand buttons held for 3 s.
+  Trigger D:  bExternalTrigger from FB_ProcessArea1 (AUTO mode).
+
+  Homing sequence:
+    1. Stop all servo axes (bStopMotors) and let them settle for 500 ms.
+    2. Home everything at once:
+         Mandril Spindle  — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
+         Shirt Disc       — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
+         Left / Right Clamp servos — retract to 0 mm (FB_ClampServo, automatic while
+                                      bIsHoming); the axes must already be valid.
+    3. Done — latch bAreaHomed, return to IDLE.
+
+  A fault on any axis, or no completion within 60 s, aborts the sequence and
+  returns to IDLE without setting bAreaHomed.  Axes disabled with their
+  bMtr_X_Enable flag are skipped.
+
+  bAreaHomed is dropped on E-Stop, area disable, or any axis fault.
+
+  VAR_OUTPUT signals are routed in FB_ObjectMapping_Area1:
+    bStopMotors        → bCmd_Stop of the servo motors and bStop of the clamp sequencers
+    bCmdSpindleHome    → fbHomeSpindle.bCmdHome
+    bCmdShirtDiscHome  → fbHomeShirtDisc.bCmdHome
+    bIsHoming          → bForceAuto of motors (override to AUTO)
+================================================================================
+*)
+FUNCTION_BLOCK FB_HomeArea1
+VAR_INPUT
+    bExternalTrigger    : BOOL;     (* Triggered by FB_ProcessArea1 when SM needs to home in AUTO mode *)
+END_VAR
+VAR_OUTPUT
+    bIsHoming           : BOOL;     (* TRUE while homing sequence is running         *)
+    bStopMotors         : BOOL;     (* Route to bCmd_Stop of the servo motors        *)
+    bCmdSpindleHome     : BOOL;     (* Route to fbHomeSpindle.bCmdHome               *)
+    bCmdShirtDiscHome   : BOOL;     (* Route to fbHomeShirtDisc.bCmdHome             *)
+END_VAR
+VAR
+    nState          : INT := 0;
+
+    (* Trigger A — Manual + home button rising edge *)
+    _rtManualHome   : R_TRIG;
+
+    (* Trigger C — Abort process + both 2-hand buttons held 3 s *)
+    _ton2Hand       : TON;
+    _rt2Hand        : R_TRIG;
+
+    _tonSettle      : TON;          (* 500 ms axes-stopped settle *)
+    _tonTimeout     : TON;          (* 60 s homing watchdog *)
+
+    _bHomed         : BOOL;         (* Latched TRUE when a homing sequence completes *)
+    _bAnyRunning    : BOOL;
+    _bAnyFault      : BOOL;
+    _bClampsDone    : BOOL;
+END_VAR
+VAR CONSTANT
+    ST_IDLE         : INT := 0;
+    ST_STOP_AXES    : INT := 10;
+    ST_HOME_AXES    : INT := 20;
+    ST_WAIT_AXES    : INT := 30;
+    ST_DONE         : INT := 60;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[
+(* ── Trigger A: Manual mode + Home button rising edge ──────────────────────── *)
+_rtManualHome(CLK := GVL_Area1.bAreaManualMode AND GVL_Area1.bCmdAreaHome);
+
+(* ── Trigger C: Abort Process + both 2-hand buttons held for 3 s ────────────── *)
+_ton2Hand(
+    IN := GVL_Area1.bCmdAbortProcess AND GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2,
+    PT := T#3S);
+_rt2Hand(CLK := _ton2Hand.Q);
+
+(* ── Axis summary ─────────────────────────────────────────────────────────── *)
+_bAnyRunning := GVL_Area1.fbMtr_MandrilSpindle.bMotorRunning OR GVL_Area1.fbMtr_ShirtDisc.bMotorRunning
+             OR GVL_Area1.fbMtr_RightClamp.bMotorRunning     OR GVL_Area1.fbMtr_LeftClamp.bMotorRunning;
+_bAnyFault   := GVL_Area1.fbMtr_MandrilSpindle.bFault OR GVL_Area1.fbMtr_ShirtDisc.bFault
+             OR GVL_Area1.fbMtr_RightClamp.bFault     OR GVL_Area1.fbMtr_LeftClamp.bFault
+             OR GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel;
+
+(* ── Start homing on any trigger (only from IDLE) ───────────────────────────── *)
+IF nState = ST_IDLE AND
+   (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome OR bExternalTrigger)
+THEN
+    GVL_Area1.bCmdAreaHome     := FALSE;    (* consume the home command *)
+    GVL_Area1.bCmdAbortProcess := FALSE;    (* consume abort flag       *)
+    _bHomed := FALSE;
+    nState  := ST_STOP_AXES;
+END_IF
+
+(* ── State machine ─────────────────────────────────────────────────────────── *)
+CASE nState OF
+
+    ST_IDLE:
+        bIsHoming         := FALSE;
+        bStopMotors       := FALSE;
+        bCmdSpindleHome   := FALSE;
+        bCmdShirtDiscHome := FALSE;
+        (* Homed status is lost on E-Stop, area disable or an axis fault *)
+        IF NOT GVL_IO.bA1_EStop OR NOT GVL_Area1.bAreaEnable OR _bAnyFault THEN
+            _bHomed := FALSE;
+        END_IF
+
+    ST_STOP_AXES:
+        bIsHoming   := TRUE;
+        bStopMotors := TRUE;
+        _tonSettle(IN := NOT _bAnyRunning, PT := T#500MS);
+        IF _tonSettle.Q THEN
+            _tonSettle(IN := FALSE);
+            nState := ST_HOME_AXES;
+        END_IF
+
+    ST_HOME_AXES:
+        bStopMotors       := FALSE;
+        bCmdSpindleHome   := GVL_Area1.bMtr_MandrilSpindle_Enable;
+        bCmdShirtDiscHome := GVL_Area1.bMtr_ShirtDisc_Enable;
+        _tonTimeout(IN := FALSE);
+        nState := ST_WAIT_AXES;
+
+    ST_WAIT_AXES:
+        _tonTimeout(IN := TRUE, PT := T#60S);
+        _bClampsDone := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
+                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome);
+
+        IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault OR _tonTimeout.Q THEN
+            (* Fault or timeout — abort homing sequence *)
+            bCmdSpindleHome   := FALSE;
+            bCmdShirtDiscHome := FALSE;
+            bIsHoming         := FALSE;
+            _tonTimeout(IN := FALSE);
+            nState := ST_IDLE;
+        ELSIF (GVL_Area1.bSpindleHomed   OR NOT GVL_Area1.bMtr_MandrilSpindle_Enable)
+          AND (GVL_Area1.bShirtDiscHomed OR NOT GVL_Area1.bMtr_ShirtDisc_Enable)
+          AND _bClampsDone THEN
+            nState := ST_DONE;
+        END_IF
+
+    ST_DONE:
+        bIsHoming         := FALSE;
+        bStopMotors       := FALSE;
+        bCmdSpindleHome   := FALSE;
+        bCmdShirtDiscHome := FALSE;
+        _tonTimeout(IN := FALSE);
+        _bHomed := TRUE;
+        nState  := ST_IDLE;
+
+END_CASE
+
+(* ── Mirror homing status to area GVL for HMI readback ───────────────────── *)
+GVL_Area1.bAreaHomed := _bHomed;
+GVL_Area1.bIsHoming  := bIsHoming;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

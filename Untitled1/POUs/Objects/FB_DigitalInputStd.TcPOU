@@ -1,0 +1,21 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_DigitalInputStd" Id="{96e8ee33-8f76-49df-bf1f-8ff9667e4729}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_DigitalInputStd
+VAR_INPUT
+    bRawIn : BOOL;
+END_VAR
+VAR_OUTPUT
+    bValue : BOOL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[bValue := bRawIn;
+]]></ST>
+    </Implementation>
+    <LineIds Name="FB_DigitalInputStd">
+      <LineId Id="3" Count="0" />
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

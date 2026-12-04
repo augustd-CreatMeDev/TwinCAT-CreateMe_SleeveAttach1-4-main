@@ -1,0 +1,631 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_ProcessArea1" Id="{d4e5f601-a7b8-4c9d-e0f1-000000000021}" SpecialFunc="None">
+    <Declaration><![CDATA[(*================================================================================
+  FB_ProcessArea1  —  Production Process State Machine, Area 1 (Sleeve Attach 1.4)
+================================================================================
+  Called from MAIN every scan.  This FB internally manages:
+    • GVL_Area1.fbHomeArea1  — called every scan with bExternalTrigger when the
+                               SM itself needs to initiate a homing sequence.
+    • All GVL_Area1 SM command bits that FB_ObjectMapping_Area1 routes to the devices.
+
+  AUTO-mode cycle sequence:
+    IDLE
+    │  Area enabled + AUTO mode?
+    ├─ NOT homed → PRE_HOME: wait for 2-hand press → trigger homing FB
+    └─ Homed     → READY_WAIT: safety door closed + clamp size in table +
+                      hold both 2-hand buttons 2 s to start the cycle
+                      ↓
+    START_CYCLE
+      • Mandril heater SP ← Bond SP ; approach points snapshot from the clamp table
+      • nClampCount := 0 ; bCycleRunning := TRUE
+                      ↓
+    SPINDLE_ZERO → WAIT_SPINDLE_ZERO  — mandril spindle and shirt disc step to 0°
+                      ↓
+    WAIT_HEATERS  — all heaters at their setpoints
+                      ↓
+    ┌──────────────────────────────────────────────────────────────────┐
+    │ Clamp loop (3 iterations)                                        │
+    │  CLAMP → WAIT_CLAMP (both clamps at the pressure setpoint)       │
+    │  → PRESS_TIME (dwell) → UNCLAMP → WAIT_UNCLAMP (both at 0 mm)    │
+    │       │  nClampCount < 3 → ROTATE → WAIT_ROTATE ──┐              │
+    │       └───────────────────────────────────────────┘              │
+    │  nClampCount = 3 → CYCLE_COMPLETE                                │
+    └──────────────────────────────────────────────────────────────────┘
+                      ↓
+    CYCLE_COMPLETE
+      • Mandril heater SP ← Load SP ; bCycleComplete := TRUE
+                      ↓
+    WAIT_EJECT → END_SPINDLE_HOME  — homing re-homes spindle and shirt disc
+                      ↓
+    DONE → bCycleRunning := FALSE → IDLE
+
+  Clamp: both servos rapid to the approach point (clamp table, by recipe size),
+  then slowly to the torque setpoint (recipe pressure setpoint), then dwell
+  rPressTime seconds.  Unclamp returns both to 0 mm.  See FB_ClampServo.
+
+  Rotation: the mandril spindle and the shirt disc step by their recipe index
+  degrees at their recipe speeds.
+
+  Manual mode:
+    SM stays in ST_IDLE.  The homing FB is still called every scan so
+    manual HMI-triggered homing continues to work.
+================================================================================
+*)
+FUNCTION_BLOCK FB_ProcessArea1
+VAR_OUTPUT
+    nCurrentState   : INT;      (* Mirror of nState — expose for HMI / diagnostics *)
+END_VAR
+VAR
+    nState          : INT := 0;
+    nClampCount     : INT := 0;     (* Number of completed clamp+unclamp cycles *)
+
+    (* 2-hand timer *)
+    _ton2Hand_Start : TON;          (* 2 s hold → start cycle  *)
+    _bNeedButtonRelease : BOOL;     (* TRUE until the operator releases both buttons after a cycle *)
+
+    (* Rising edges *)
+    _rt2Hand_Home   : R_TRIG;       (* 2-hand activated — "not homed" pre-home trigger *)
+    _rtFootPedal    : R_TRIG;
+
+    (* Press-time (dwell) — PT sampled once when both clamps reach the pressure setpoint *)
+    _tonPressTime   : TON;
+    _tPressDuration : TIME;
+    _bPressTimeSet  : BOOL;
+
+    (* Watchdog on the waits that depend on the clamps *)
+    _tonStep        : TON;
+
+    (* Clamp table lookup — refreshed every scan *)
+    _i              : INT;
+    _bSizeFound     : BOOL;
+    _rRightAppr     : REAL;
+    _rLeftAppr      : REAL;
+
+    (* Indexing of mandril spindle and shirt disc *)
+    _bSpindleCmd    : BOOL;
+    _bDiscCmd       : BOOL;
+    _bSpindleMoved  : BOOL;
+    _bDiscMoved     : BOOL;
+    _bIndexDone     : BOOL;
+
+    (* Cached heater at-setpoint check (computed every scan) *)
+    _bHeatersAtTemp : BOOL;
+
+    (* Idle-inactivity timer *)
+    _tonIdle        : TON;          (* 20 min of no activity (AUTO or MANUAL) → bInactivity := TRUE *)
+    _bAnyHMIActivity : BOOL;        (* Any manual device movement in MANUAL resets timer *)
+
+    _bForceAuto     : BOOL;         // GVL_Area1.bAreaAutoMode OR GVL_System.bAutoMode
+    _nPausedStep    : INT;          // Step saved when the cycle is paused by AUTO→MANUAL
+    _bEndCycleHomeActive : BOOL;    // Latched TRUE once end-of-cycle homing has started
+
+    // ── Sub-function blocks ────────────────────────────────────────────────
+    fbObjectMapping  : FB_ObjectMapping_Area1;   // Device FBs + I/O wiring + area status
+    fbAlarms         : FB_Alarms_Area1;          // Fault → GVL_Alarms bit mapping
+    fbProduction     : FB_ProductionData_Area1;  // Cycle-count tracking per operator/recipe
+END_VAR
+VAR CONSTANT
+    CLAMP_CYCLES        : INT := 3;     (* Clamp / rotate iterations per cycle *)
+
+    ST_IDLE             : INT := 0;
+    ST_PRE_HOME         : INT := 5;
+    ST_HOMING           : INT := 10;
+    ST_READY_WAIT       : INT := 20;
+    ST_FOOT_INDEX       : INT := 22;    (* Foot pedal: one recipe index step of spindle and shirt disc *)
+    ST_WAIT_FOOT_INDEX  : INT := 23;
+    ST_START_CYCLE      : INT := 30;
+    ST_SPINDLE_ZERO     : INT := 32;    (* Step spindle and shirt disc to 0° at cycle start *)
+    ST_WAIT_SPINDLE_ZERO : INT := 33;
+    ST_WAIT_HEATERS     : INT := 50;
+    ST_CLAMP            : INT := 60;
+    ST_WAIT_CLAMP       : INT := 70;
+    ST_PRESS_TIME       : INT := 80;
+    ST_UNCLAMP          : INT := 90;
+    ST_WAIT_UNCLAMP     : INT := 100;
+    ST_ROTATE           : INT := 110;
+    ST_WAIT_ROTATE      : INT := 120;
+    ST_CYCLE_COMPLETE   : INT := 130;
+    ST_WAIT_EJECT       : INT := 140;
+    ST_END_SPINDLE_HOME : INT := 162;   (* Re-home spindle and shirt disc at the end of the cycle *)
+    ST_DONE             : INT := 170;
+    ST_ABORT            : INT := 200;   (* Aborted — outputs cleared; waiting for home *)
+    ST_PAUSED           : INT := 210;   (* AUTO→MANUAL mid-cycle: hold; resume on AUTO *)
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[
+(* ═══════════════════════════════════════════════════════════════════════════
+   ALWAYS — called every scan regardless of own state so manual HMI homing
+   and the homing triggers continue to work in MANUAL mode.
+   bExternalTrigger is TRUE only when this SM is in ST_HOMING / ST_END_SPINDLE_HOME.
+   ═══════════════════════════════════════════════════════════════════════════ *)
+GVL_Area1.fbHomeArea1(bExternalTrigger := (nState = ST_HOMING) OR (nState = ST_END_SPINDLE_HOME));
+
+(* ── Expose state for HMI / diagnostics ──────────────────────────────────── *)
+nCurrentState := nState;
+GVL_Area1.nCurrentStep := nState;
+
+(* ── Reset SM command bits at start of each scan; states set what they need ─ *)
+GVL_Area1.bSM_Clamp              := FALSE;
+GVL_Area1.bSM_Spindle_Step       := FALSE;
+GVL_Area1.bSM_Spindle_Jog        := FALSE;
+GVL_Area1.bSM_ShirtDisc_Step     := FALSE;
+GVL_Area1.bSM_ShirtDisc_Jog      := FALSE;
+GVL_Area1.bSM_Buzzer             := FALSE;
+
+(* ── Heater at-setpoint check — uses rSM_HtrMandril_SP (Load or Bond, as set by SM) ─ *)
+_bHeatersAtTemp := GVL_Area1.fbHtr_Mandril.bAtSetpoint
+                AND GVL_Area1.fbHtr_LeftClamp.bAtSetpoint
+                AND GVL_Area1.fbHtr_RightClamp.bAtSetpoint;
+
+(* ── Clamp table lookup: row whose size matches the recipe size ──────────── *)
+_bSizeFound := FALSE;
+_rRightAppr := 0.0;
+_rLeftAppr  := 0.0;
+IF GVL_Recipe.stEditRecipe_A1.sSize <> '' THEN
+    FOR _i := 0 TO 9 DO
+        IF GVL_Clamp.arClampTable[_i].sSize = GVL_Recipe.stEditRecipe_A1.sSize THEN
+            _bSizeFound := TRUE;
+            _rRightAppr := GVL_Clamp.arClampTable[_i].rRightApproach;
+            _rLeftAppr  := GVL_Clamp.arClampTable[_i].rLeftApproach;
+            EXIT;
+        END_IF
+    END_FOR
+END_IF
+GVL_Area1.bClampSizeMissing := NOT _bSizeFound AND GVL_Area1.bAreaAutoMode AND GVL_Area1.bAreaEnable;
+
+(* ── Rising edges: both 2-hand buttons pressed (ST_PRE_HOME) / foot pedal ─── *)
+_rt2Hand_Home(CLK := GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2);
+_rtFootPedal(CLK := GVL_IO.bA1_FootPedal);
+
+(* ── Indexing progress: each commanded axis must have moved and stopped ───── *)
+IF GVL_Area1.fbMtr_MandrilSpindle.bMotorRunning THEN _bSpindleMoved := TRUE; END_IF
+IF GVL_Area1.fbMtr_ShirtDisc.bMotorRunning      THEN _bDiscMoved    := TRUE; END_IF
+_bIndexDone := (NOT _bSpindleCmd OR (_bSpindleMoved AND NOT GVL_Area1.fbMtr_MandrilSpindle.bMotorRunning))
+           AND (NOT _bDiscCmd    OR (_bDiscMoved    AND NOT GVL_Area1.fbMtr_ShirtDisc.bMotorRunning));
+
+(* ═══════════════════════════════════════════════════════════════════════════
+   SAFETY — if area switches to MANUAL mid-cycle, pause at the current step
+            so the cycle can resume when AUTO is re-engaged.
+            If the area is fully disabled, stop the cycle entirely.
+   ═══════════════════════════════════════════════════════════════════════════ *)
+IF GVL_Area1.bCycleRunning AND
+   (NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable) AND
+   (nState <> ST_PAUSED) AND (nState <> ST_ABORT) AND (nState <> ST_HOMING) THEN
+    IF GVL_Area1.bAreaEnable THEN
+        // Still enabled but switched to MANUAL — pause and wait for AUTO
+        _nPausedStep := nState;
+        nState       := ST_PAUSED;
+    ELSE
+        // Area disabled entirely — stop the cycle
+        GVL_Area1.bCycleRunning  := FALSE;
+        GVL_Area1.bCycleComplete := FALSE;
+        nClampCount := 0;
+        nState := ST_IDLE;
+    END_IF
+END_IF
+
+(* ── Clamp over-travel during a cycle aborts it ───────────────────────────── *)
+IF GVL_Area1.bCycleRunning AND (GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel) THEN
+    GVL_Area1.bCmdAbortProcess := TRUE;
+END_IF
+
+(* ── Idle-inactivity timer ─────────────────────────────────────────────────────────────
+   Runs whenever the area is enabled (AUTO or MANUAL).
+   AUTO  : reset by any cycle running.
+   MANUAL: reset by any device movement command.
+   Both  : reset by area reset command.
+   After 20 min with no activity: bInactivity := TRUE → heaters and vacuum off. *)
+_bAnyHMIActivity :=
+    GVL_Area1.bMtr_MandrilSpindle_HMI_Run OR GVL_Area1.bMtr_MandrilSpindle_HMI_JogPos OR GVL_Area1.bMtr_MandrilSpindle_HMI_JogNeg
+    OR GVL_Area1.bMtr_ShirtDisc_HMI_Run   OR GVL_Area1.bMtr_ShirtDisc_HMI_JogPos      OR GVL_Area1.bMtr_ShirtDisc_HMI_JogNeg
+    OR GVL_Area1.bMtr_RightClamp_HMI_JogPos OR GVL_Area1.bMtr_RightClamp_HMI_JogNeg
+    OR GVL_Area1.bMtr_LeftClamp_HMI_JogPos  OR GVL_Area1.bMtr_LeftClamp_HMI_JogNeg
+    OR GVL_Area1.bClamp_HMI_Clamp OR GVL_Area1.bClamp_HMI_Return
+    OR GVL_Area1.bMtr_Vacuum_HMI_Run;
+_tonIdle(
+    IN := GVL_Area1.bAreaEnable AND NOT GVL_Area1.bCycleRunning AND NOT _bAnyHMIActivity,
+    PT := T#20M);
+IF _tonIdle.Q THEN
+    GVL_Area1.bInactivity := TRUE;
+END_IF
+IF GVL_Area1.bCycleRunning OR GVL_Area1.bCmdAreaReset OR _bAnyHMIActivity THEN
+    GVL_Area1.bInactivity := FALSE;
+    _tonIdle(IN := FALSE);   (* force reset so timer restarts from zero *)
+END_IF
+
+(* ── Area Abort — jump to ST_ABORT from any active state ─────────────────────
+   Not from IDLE, ABORT itself, or HOMING (homing SM clears abort when it fires). *)
+IF GVL_Area1.bCmdAbortProcess
+   AND (nState <> ST_IDLE)
+   AND (nState <> ST_ABORT)
+   AND (nState <> ST_HOMING) THEN
+    GVL_Area1.bCycleRunning  := FALSE;
+    GVL_Area1.bCycleComplete := FALSE;
+    GVL_Area1.bCycleAborted  := TRUE;
+    nClampCount              := 0;
+    _ton2Hand_Start(IN := FALSE);
+    _tonPressTime(IN := FALSE);
+    _tonStep(IN := FALSE);
+    nState := ST_ABORT;
+END_IF
+
+(* ═══════════════════════════════════════════════════════════════════════════
+   STATE MACHINE
+   ═══════════════════════════════════════════════════════════════════════════ *)
+CASE nState OF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_IDLE — Reset all; initialise mandril SP to Load; enter PRE_HOME
+                 or READY_WAIT when area is in AUTO + enabled.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_IDLE:
+        GVL_Area1.bCycleRunning         := FALSE;
+        GVL_Area1.rSM_HtrMandril_SP     := GVL_Recipe.stEditRecipe_A1.rMandrilLoadHeat;
+        nClampCount := 0;
+        _ton2Hand_Start(IN := FALSE);
+        _tonPressTime(IN := FALSE);
+        _tonStep(IN := FALSE);
+
+        IF GVL_Area1.bAreaAutoMode AND GVL_Area1.bAreaEnable AND NOT GVL_Area1.bInactivity THEN
+            IF NOT GVL_Area1.bAreaHomed THEN
+                nState := ST_PRE_HOME;
+            ELSE
+                nState := ST_READY_WAIT;
+            END_IF
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_PRE_HOME — Not homed; wait for any 2-hand press → trigger homing
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_PRE_HOME:
+        IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
+            nState := ST_IDLE;
+        ELSIF GVL_Area1.bAreaHomed THEN
+            nState := ST_READY_WAIT;        (* already homed by other means *)
+        ELSIF _rt2Hand_Home.Q THEN
+            nState := ST_HOMING;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_HOMING — bExternalTrigger = TRUE fires fbHomeArea1 from IDLE.
+                   Wait for bAreaHomed to confirm completion.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_HOMING:
+        IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
+            nState := ST_IDLE;
+        ELSIF GVL_Area1.bAreaHomed THEN
+            nState := ST_READY_WAIT;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_READY_WAIT — Homed; maintain Load SP; with the safety door closed and
+                       the recipe size in the clamp table, hold both 2-hand 2 s → start
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_READY_WAIT:
+        GVL_Area1.rSM_HtrMandril_SP := GVL_Recipe.stEditRecipe_A1.rMandrilLoadHeat;
+        // Clear the release-required flag as soon as both buttons are let go
+        IF NOT (GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2) THEN
+            _bNeedButtonRelease := FALSE;
+        END_IF
+        _ton2Hand_Start(
+            IN := GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2 AND NOT _bNeedButtonRelease
+                  AND GVL_IO.bA1_SafetyDoor AND _bSizeFound,
+            PT := T#2S);
+
+        IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
+            _ton2Hand_Start(IN := FALSE);
+            nState := ST_IDLE;
+        ELSIF NOT GVL_Area1.bAreaHomed THEN
+            _ton2Hand_Start(IN := FALSE);
+            nState := ST_PRE_HOME;
+        ELSIF _rtFootPedal.Q THEN
+            // Foot pedal: index the mandril spindle and shirt disc one recipe step
+            _ton2Hand_Start(IN := FALSE);
+            nState := ST_FOOT_INDEX;
+        ELSIF _ton2Hand_Start.Q THEN
+            _ton2Hand_Start(IN := FALSE);
+            nState := ST_START_CYCLE;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_FOOT_INDEX — One fixed-distance step of the recipe index degrees on each
+                       axis that has an index and a speed configured.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_FOOT_INDEX:
+        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees > 0.0
+                    AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
+                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees > 0.0
+                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        _bSpindleMoved := FALSE;
+        _bDiscMoved    := FALSE;
+        IF _bSpindleCmd OR _bDiscCmd THEN
+            IF _bSpindleCmd THEN
+                GVL_Area1.rSM_Spindle_StepDist := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees;
+                GVL_Area1.bSM_Spindle_Step     := TRUE;
+            END_IF
+            IF _bDiscCmd THEN
+                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees;
+                GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
+            END_IF
+            nState := ST_WAIT_FOOT_INDEX;
+        ELSE
+            nState := ST_READY_WAIT;  // Nothing configured — return immediately
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_FOOT_INDEX — Wait for the steps to complete, then return to READY.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_FOOT_INDEX:
+        IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
+            nState := ST_IDLE;
+        ELSIF _bIndexDone THEN
+            nState := ST_READY_WAIT;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_START_CYCLE — Initialise cycle; switch mandril heater to Bond SP;
+                        snapshot the clamp approach points for this cycle.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_START_CYCLE:
+        nClampCount                  := 0;
+        GVL_Area1.bCycleRunning      := TRUE;
+        GVL_Area1.bCycleComplete     := FALSE;
+        GVL_Area1.rSM_HtrMandril_SP  := GVL_Recipe.stEditRecipe_A1.rMandrilBondHeat;
+        GVL_Area1.rSM_RightApproach  := _rRightAppr;
+        GVL_Area1.rSM_LeftApproach   := _rLeftAppr;
+        _bNeedButtonRelease          := TRUE;
+        nState := ST_SPINDLE_ZERO;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_SPINDLE_ZERO — Step spindle and shirt disc forward to 0°.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_SPINDLE_ZERO:
+        _bSpindleCmd := GVL_Area1.fbMtr_MandrilSpindle.rActualPosition > 0.5
+                    AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
+                    AND GVL_Area1.fbMtr_ShirtDisc.rActualPosition > 0.5
+                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        _bSpindleMoved := FALSE;
+        _bDiscMoved    := FALSE;
+        IF _bSpindleCmd THEN
+            GVL_Area1.rSM_Spindle_StepDist := 360.0 - GVL_Area1.fbMtr_MandrilSpindle.rActualPosition;
+            GVL_Area1.bSM_Spindle_Step     := TRUE;
+        END_IF
+        IF _bDiscCmd THEN
+            GVL_Area1.rSM_ShirtDisc_StepDist := 360.0 - GVL_Area1.fbMtr_ShirtDisc.rActualPosition;
+            GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
+        END_IF
+        IF _bSpindleCmd OR _bDiscCmd THEN
+            nState := ST_WAIT_SPINDLE_ZERO;
+        ELSE
+            nState := ST_WAIT_HEATERS;  // Already at 0°
+        END_IF
+
+    ST_WAIT_SPINDLE_ZERO:
+        IF _bIndexDone THEN
+            nState := ST_WAIT_HEATERS;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_HEATERS — All three heaters at their setpoints.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_HEATERS:
+        IF _bHeatersAtTemp THEN
+            nState := ST_CLAMP;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_CLAMP — Command both clamps: rapid to the approach point, slow to the
+                  pressure setpoint.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_CLAMP:
+        GVL_Area1.bSM_Clamp := TRUE;
+        _bPressTimeSet := FALSE;
+        _tonPressTime(IN := FALSE);
+        _tonStep(IN := FALSE);
+        nState := ST_WAIT_CLAMP;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_CLAMP — Both clamps at the pressure setpoint.  A 30 s watchdog
+                       aborts the cycle if they never get there.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_CLAMP:
+        GVL_Area1.bSM_Clamp := TRUE;
+        _tonStep(IN := TRUE, PT := T#30S);
+        IF GVL_Area1.fbClamp_Right.bAtPressure AND GVL_Area1.fbClamp_Left.bAtPressure THEN
+            (* Sample press time once to avoid mid-press recipe changes *)
+            _tPressDuration := UDINT_TO_TIME(
+                REAL_TO_UDINT(GVL_Recipe.stEditRecipe_A1.rPressTime * 1000.0));
+            _tonPressTime(IN := FALSE);
+            _tonStep(IN := FALSE);
+            nState := ST_PRESS_TIME;
+        ELSIF _tonStep.Q THEN
+            _tonStep(IN := FALSE);
+            GVL_Area1.bCmdAbortProcess := TRUE;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_PRESS_TIME — Dwell rPressTime seconds while both clamps hold pressure.
+                       The timer only runs while both are at pressure, so a
+                       re-clamp after a pause does not count as dwell.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_PRESS_TIME:
+        GVL_Area1.bSM_Clamp := TRUE;
+        _tonPressTime(
+            IN := GVL_Area1.fbClamp_Right.bAtPressure AND GVL_Area1.fbClamp_Left.bAtPressure,
+            PT := _tPressDuration);
+        IF _tonPressTime.Q THEN
+            _tonPressTime(IN := FALSE);
+            nState := ST_UNCLAMP;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_UNCLAMP — Release: both clamps return to 0 mm (bSM_Clamp FALSE).
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_UNCLAMP:
+        _tonStep(IN := FALSE);
+        nState := ST_WAIT_UNCLAMP;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_UNCLAMP — Both clamps at 0 mm; increment counter.
+                         → rotate if more clamps are needed; else cycle complete.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_UNCLAMP:
+        _tonStep(IN := TRUE, PT := T#30S);
+        IF GVL_Area1.fbClamp_Right.bAtHome AND GVL_Area1.fbClamp_Left.bAtHome THEN
+            _tonStep(IN := FALSE);
+            nClampCount := nClampCount + 1;
+            IF nClampCount < CLAMP_CYCLES THEN
+                nState := ST_ROTATE;
+            ELSE
+                nState := ST_CYCLE_COMPLETE;
+            END_IF
+        ELSIF _tonStep.Q THEN
+            _tonStep(IN := FALSE);
+            GVL_Area1.bCmdAbortProcess := TRUE;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_ROTATE — Index the mandril spindle and shirt disc by their recipe degrees.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_ROTATE:
+        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees > 0.0
+                    AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
+                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees > 0.0
+                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        _bSpindleMoved := FALSE;
+        _bDiscMoved    := FALSE;
+        IF _bSpindleCmd OR _bDiscCmd THEN
+            IF _bSpindleCmd THEN
+                GVL_Area1.rSM_Spindle_StepDist := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees;
+                GVL_Area1.bSM_Spindle_Step     := TRUE;   // One-scan pulse — FB_Motor rising edge triggers the step
+            END_IF
+            IF _bDiscCmd THEN
+                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees;
+                GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
+            END_IF
+            nState := ST_WAIT_ROTATE;
+        ELSE
+            nState := ST_CLAMP;           // No rotation configured — skip
+        END_IF
+
+    ST_WAIT_ROTATE:
+        IF _bIndexDone THEN
+            nState := ST_CLAMP;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_CYCLE_COMPLETE — All clamp cycles done.  Switch mandril heater back
+                           to Load SP.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_CYCLE_COMPLETE:
+        GVL_Area1.rSM_HtrMandril_SP := GVL_Recipe.stEditRecipe_A1.rMandrilLoadHeat;
+        GVL_Area1.bCycleComplete    := TRUE;
+        nState := ST_WAIT_EJECT;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_EJECT — Sleeve bonded.  Eject is automatic — no operator press.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_EJECT:
+        _bEndCycleHomeActive := FALSE;   // reset latch before the end-of-cycle home
+        nState := ST_END_SPINDLE_HOME;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_END_SPINDLE_HOME — bExternalTrigger fires FB_HomeArea1: spindle and
+       shirt disc re-home while the clamps stay at 0 mm.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_END_SPINDLE_HOME:
+        IF GVL_Area1.bIsHoming THEN
+            _bEndCycleHomeActive := TRUE;   // homing has started
+        END_IF
+        IF _bEndCycleHomeActive AND NOT GVL_Area1.bIsHoming AND GVL_Area1.bAreaHomed THEN
+            _bEndCycleHomeActive := FALSE;
+            nState := ST_DONE;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_DONE — Clear running flag; return to IDLE.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_DONE:
+        GVL_Area1.bCycleRunning := FALSE;
+        nState := ST_IDLE;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_PAUSED — AUTO→MANUAL transition while a cycle was running.
+                   SM command bits are zeroed each scan, so the clamps retract
+                   to 0 mm.  Resume to the saved step when AUTO is re-engaged;
+                   the clamp states re-clamp on resume.
+                   Full area disable stops the cycle entirely.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_PAUSED:
+        GVL_Area1.bCycleRunning := TRUE;
+        IF NOT GVL_Area1.bAreaEnable THEN
+            GVL_Area1.bCycleRunning  := FALSE;
+            GVL_Area1.bCycleComplete := FALSE;
+            nClampCount := 0;
+            nState := ST_IDLE;
+        ELSIF GVL_Area1.bAreaAutoMode THEN
+            nState := _nPausedStep;     // Resume from where we paused
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_ABORT — Cycle aborted; all SM outputs already zeroed each scan, so the
+       clamps retract.  Wait for the area to be homed via:
+           • Trigger C: bCmdAbortProcess + 2-hand hold 3 s (FB_HomeArea1)
+           • Trigger A: MANUAL mode + home button (FB_HomeArea1)
+         FB_HomeArea1 clears bCmdAbortProcess when homing starts.
+         Switch to MANUAL clears the abort immediately (home manually).
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_ABORT:
+        IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
+            (* Operator switched to MANUAL — release abort; home from there *)
+            GVL_Area1.bCycleAborted    := FALSE;
+            GVL_Area1.bCmdAbortProcess := FALSE;
+            nState := ST_IDLE;
+        ELSIF GVL_Area1.bAreaHomed THEN
+            GVL_Area1.bCycleAborted    := FALSE;
+            GVL_Area1.bCmdAbortProcess := FALSE;
+            nState := ST_IDLE;
+        END_IF
+
+END_CASE
+
+(* ═══════════════════════════════════════════════════════════════════════════
+   POST-SM: call sub-function blocks now that command bits are resolved.
+   Order: ObjectMapping (drives devices) → Alarms (reads faults) → Production.
+   ═══════════════════════════════════════════════════════════════════════════ *)
+_bForceAuto := GVL_Area1.bAreaAutoMode OR GVL_System.bAutoMode;
+
+// ── When area is in AUTO, override all device opmodes to AUTO ──────────────────
+// Written every scan so any HMI write to a device opmode is immediately cleared
+// while the area is running in AUTO.  Devices may only be put to MANUAL when
+// the process area itself is in MANUAL mode.
+IF _bForceAuto THEN
+    GVL_Area1.eHtr_Mandril_OpMode        := E_HeaterOpMode.AUTO;
+    GVL_Area1.eHtr_LeftClamp_OpMode      := E_HeaterOpMode.AUTO;
+    GVL_Area1.eHtr_RightClamp_OpMode     := E_HeaterOpMode.AUTO;
+    GVL_Area1.eMtr_MandrilSpindle_OpMode := E_MotorOpMode.AUTO;
+    GVL_Area1.eMtr_ShirtDisc_OpMode      := E_MotorOpMode.AUTO;
+    GVL_Area1.eMtr_RightClamp_OpMode     := E_MotorOpMode.AUTO;
+    GVL_Area1.eMtr_LeftClamp_OpMode      := E_MotorOpMode.AUTO;
+    GVL_Area1.eMtr_Vacuum_OpMode         := E_MotorOpMode.AUTO;
+END_IF
+
+fbObjectMapping(
+    bForceAuto    := _bForceAuto,
+    bResetFaults  := GVL_Area1.bCmdAreaReset OR GVL_System.bCmdResetFaults,
+    bIsHoming     := GVL_Area1.fbHomeArea1.bIsHoming,
+    bCycleRunning := GVL_Area1.bCycleRunning,
+    bInactivity   := GVL_Area1.bInactivity);
+
+fbAlarms();
+
+fbProduction();
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

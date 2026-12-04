@@ -1,0 +1,26 @@
+{
+  "name": "twincat-sleeve-attach-hmi",
+  "version": "1.4.0",
+  "description": "Web-based HMI for the TwinCAT Sleeve Attach 1.4 machine via ADS (runs on the PLC machine)",
+  "main": "server.ts",
+  "scripts": {
+    "start": "tsx server.ts",
+    "dev": "tsx watch server.ts"
+  },
+  "dependencies": {
+    "ads-client": "^1.14.0",
+    "express": "^4.19.0",
+    "ws": "^8.17.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.19.19",
+    "@types/ws": "^8.18.1",
+    "playwright": "^1.61.0",
+    "tsx": "^4.22.1",
+    "typescript": "^5.9.3"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

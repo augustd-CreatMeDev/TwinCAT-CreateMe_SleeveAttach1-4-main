@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_Area1" Id="{e2f3a4b5-c6d7-48e8-f9a0-1b2c3d4e5f60}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    // ================================================================
+    // SLEEVE ATTACH 1.4 — single area
+    // HMI naming standard: an FB instance fbMtr_X / fbHtr_X pairs with
+    //   eMtr_X_OpMode, bMtr_X_Enable, bMtr_X_HMI_*, rMtr_X_StepDeg  (motors)
+    //   eHtr_X_OpMode, bHtr_X_Enable, bHtr_X_HMI_HeaterOn           (heaters)
+    // ================================================================
+
+    // ================================================================
+    // AREA CONTROL  (HMI → PLC)
+    // ================================================================
+    bAreaEnable         : BOOL := TRUE;         // Enable all devices in the area
+    bCmdAreaReset       : BOOL;                 // Rising edge: reset all area faults
+
+    // ================================================================
+    // AREA MODE  (HMI → PLC)
+    // bAreaAutoMode can only be cleared when GVL_System.bManualMode = TRUE.
+    // ================================================================
+    bAreaAutoMode       : BOOL := TRUE;         // TRUE = area in AUTO; all devices forced to AUTO
+    bAreaManualMode     : BOOL;                 // Complement — written by PLC each scan
+    bCmdSetAreaAuto     : BOOL;                 // Pulse: switch area to AUTO mode
+    bCmdSetAreaManual   : BOOL;                 // Pulse: switch area to MANUAL (only if system in MANUAL)
+    bCmdAreaHome        : BOOL;                 // Level: return all area devices to home / standby
+
+    // ================================================================
+    // PER-DEVICE OP-MODE SELECTORS  (active only when bAreaAutoMode = FALSE)
+    // ================================================================
+    // Heaters
+    eHtr_Mandril_OpMode        : E_HeaterOpMode;  // Mandril Heater:     0=AUTO  1=MANUAL
+    eHtr_LeftClamp_OpMode      : E_HeaterOpMode;  // Left Clamp Heater:  0=AUTO  1=MANUAL
+    eHtr_RightClamp_OpMode     : E_HeaterOpMode;  // Right Clamp Heater: 0=AUTO  1=MANUAL
+    // Motors
+    eMtr_MandrilSpindle_OpMode : E_MotorOpMode;   // Mandril Spindle:    0=AUTO  1=MANUAL
+    eMtr_ShirtDisc_OpMode      : E_MotorOpMode;   // Shirt Disc:         0=AUTO  1=MANUAL
+    eMtr_RightClamp_OpMode     : E_MotorOpMode;   // Right Clamp Servo:  0=AUTO  1=MANUAL
+    eMtr_LeftClamp_OpMode      : E_MotorOpMode;   // Left Clamp Servo:   0=AUTO  1=MANUAL
+    eMtr_Vacuum_OpMode         : E_MotorOpMode;   // Vacuum Motor:       0=AUTO  1=MANUAL
+
+    // ================================================================
+    // AREA STATUS  (PLC → HMI)
+    // ================================================================
+    bAreaReady          : BOOL;                 // TRUE when all devices are ready (no faults)
+    bAreaFault          : BOOL;                 // TRUE when any device has a latched fault
+    bAreaHomed          : BOOL;                 // TRUE when the homing sequence has completed
+    bSafetyDoorOpen     : BOOL;                 // TRUE when the safety door is open (bA1_SafetyDoor = FALSE)
+
+    // ================================================================
+    // HEATERS
+    // Alarm IDs: Mandril → 1100–1102 | LeftClamp → 1103–1105 | RightClamp → 1106–1108
+    // ================================================================
+    fbHtr_Mandril       : FB_Heater;            // Mandril heater
+    fbHtr_LeftClamp     : FB_Heater;            // Left Clamp heater
+    fbHtr_RightClamp    : FB_Heater;            // Right Clamp heater
+
+    // ================================================================
+    // MOTORS
+    // Alarm IDs: MandrilSpindle → 1150 | Vacuum → 1151 | ShirtDisc → 1152
+    //            RightClamp → 1153 | LeftClamp → 1154
+    // ================================================================
+    AxisRef_MandrilSpindle : AXIS_REF;          // NC axis ref — Mandril Spindle (rotary)
+    fbMtr_MandrilSpindle   : FB_Motor;
+
+    AxisRef_ShirtDisc      : AXIS_REF;          // NC axis ref — Shirt Disc servo (rotary)
+    fbMtr_ShirtDisc        : FB_Motor;
+
+    AxisRef_RightClamp     : AXIS_REF;          // NC axis ref — Right Clamp servo (linear)
+    fbMtr_RightClamp       : FB_Motor;
+
+    AxisRef_LeftClamp      : AXIS_REF;          // NC axis ref — Left Clamp servo (linear)
+    fbMtr_LeftClamp        : FB_Motor;
+
+    AxisRef_Vacuum         : AXIS_REF;          // Dummy axis ref — Vacuum is ON_OFF and never touches it
+    fbMtr_Vacuum           : FB_Motor;
+
+    // Clamp sequencers (rapid → slow to torque setpoint → hold; unclamp returns to 0 mm)
+    fbClamp_Right          : FB_ClampServo;
+    fbClamp_Left           : FB_ClampServo;
+
+    // HMI per-device enable (HMI → PLC: ANDed with bAreaEnable in ObjectMapping)
+    bHtr_Mandril_Enable         : BOOL := TRUE;
+    bHtr_LeftClamp_Enable       : BOOL := TRUE;
+    bHtr_RightClamp_Enable      : BOOL := TRUE;
+    bMtr_MandrilSpindle_Enable  : BOOL := TRUE;
+    bMtr_ShirtDisc_Enable       : BOOL := TRUE;
+    bMtr_RightClamp_Enable      : BOOL := TRUE;
+    bMtr_LeftClamp_Enable       : BOOL := TRUE;
+    bMtr_Vacuum_Enable          : BOOL := TRUE;
+
+    // HMI heater manual on commands (HMI → PLC)
+    bHtr_Mandril_HMI_HeaterOn      : BOOL;      // HMI: energise mandril heater in MANUAL mode
+    bHtr_LeftClamp_HMI_HeaterOn    : BOOL;      // HMI: energise left clamp heater in MANUAL mode
+    bHtr_RightClamp_HMI_HeaterOn   : BOOL;      // HMI: energise right clamp heater in MANUAL mode
+
+    // HMI manual motion commands — Mandril Spindle
+    bMtr_MandrilSpindle_HMI_Run     : BOOL;
+    bMtr_MandrilSpindle_HMI_JogPos  : BOOL;     // Hold: jog positive
+    bMtr_MandrilSpindle_HMI_JogNeg  : BOOL;     // Hold: jog negative
+    bMtr_MandrilSpindle_HMI_StepPos : BOOL;     // Rising edge: one step positive
+    bMtr_MandrilSpindle_HMI_StepNeg : BOOL;     // Rising edge: one step negative
+    bMtr_MandrilSpindle_HMI_MoveAbs : BOOL;     // Rising edge: MC_MoveAbsolute to rMtr_MandrilSpindle_HMI_TargetPos
+    rMtr_MandrilSpindle_HMI_TargetPos : LREAL;  // Absolute target (degrees)
+    rMtr_MandrilSpindle_StepDeg     : REAL := 90.0;     // Step increment (degrees)
+    rMtr_MandrilSpindle_UnitsPerRev : LREAL := 440.2957; // Encoder units per 360° — must match NC axis scaling
+
+    // HMI manual motion commands — Shirt Disc (mirrors the Mandril Spindle)
+    bMtr_ShirtDisc_HMI_Run          : BOOL;
+    bMtr_ShirtDisc_HMI_JogPos       : BOOL;
+    bMtr_ShirtDisc_HMI_JogNeg       : BOOL;
+    bMtr_ShirtDisc_HMI_StepPos      : BOOL;
+    bMtr_ShirtDisc_HMI_StepNeg      : BOOL;
+    bMtr_ShirtDisc_HMI_MoveAbs      : BOOL;
+    rMtr_ShirtDisc_HMI_TargetPos    : LREAL;
+    rMtr_ShirtDisc_StepDeg          : REAL := 90.0;
+    rMtr_ShirtDisc_UnitsPerRev      : LREAL := 360.0;   // Encoder units per 360° — set to match NC axis scaling
+
+    // HMI manual motion commands — Right Clamp servo (linear, user units = mm)
+    bMtr_RightClamp_HMI_JogPos      : BOOL;
+    bMtr_RightClamp_HMI_JogNeg      : BOOL;
+    bMtr_RightClamp_HMI_StepPos     : BOOL;
+    bMtr_RightClamp_HMI_StepNeg     : BOOL;
+    bMtr_RightClamp_HMI_MoveAbs     : BOOL;
+    rMtr_RightClamp_HMI_TargetPos   : LREAL;
+    rMtr_RightClamp_StepDeg         : REAL := 1.0;      // Step increment (mm) — "Deg" suffix keeps the HMI naming standard
+    rMtr_RightClamp_Feedrate        : LREAL := 10.0;    // Manual jog / step / move speed (mm/s)
+
+    // HMI manual motion commands — Left Clamp servo (linear, user units = mm)
+    bMtr_LeftClamp_HMI_JogPos       : BOOL;
+    bMtr_LeftClamp_HMI_JogNeg       : BOOL;
+    bMtr_LeftClamp_HMI_StepPos      : BOOL;
+    bMtr_LeftClamp_HMI_StepNeg      : BOOL;
+    bMtr_LeftClamp_HMI_MoveAbs      : BOOL;
+    rMtr_LeftClamp_HMI_TargetPos    : LREAL;
+    rMtr_LeftClamp_StepDeg          : REAL := 1.0;
+    rMtr_LeftClamp_Feedrate         : LREAL := 10.0;
+
+    // HMI vacuum manual run
+    bMtr_Vacuum_HMI_Run             : BOOL;
+    rMtr_Vacuum_HMI_Speed           : REAL := 50.0;     // Manual vacuum speed command (%)
+
+    // ================================================================
+    // HOMING
+    // ================================================================
+    bCmdAbortProcess    : BOOL;                 // HMI → PLC: abort current process cycle (confirmed with 2-hand hold)
+    bIsHoming           : BOOL;                 // PLC → HMI: homing sequence is active
+    bSpindleHomed       : BOOL;                 // PLC: cam homing done — mandril spindle at reference
+    bSpindleHomeFault   : BOOL;                 // PLC: cam homing failed — mandril spindle
+    bShirtDiscHomed     : BOOL;                 // PLC: cam homing done — shirt disc at reference
+    bShirtDiscHomeFault : BOOL;                 // PLC: cam homing failed — shirt disc
+    rSpindleHomeOffset  : LREAL := -40.0;       // Encoder units: distance from cam to working zero (post-home offset move)
+    rSpindleHomeFeedrate : LREAL := 73.38;      // Homing approach speed (~10 RPM at 440.3 u/rev)
+    rShirtDiscHomeOffset : LREAL := 0.0;        // Encoder units: distance from cam to working zero
+    rShirtDiscHomeFeedrate : LREAL := 60.0;     // Homing approach speed (~10 RPM at 360 u/rev)
+
+    // Homing state machine — called by FB_ProcessArea1 every scan
+    fbHomeArea1         : FB_HomeArea1;
+
+    // ================================================================
+    // PROCESS STATE MACHINE COMMAND BITS  (SM → ObjectMapping → Device FBs)
+    // Reset to FALSE each SM scan; the SM sets what is needed.
+    // ================================================================
+    bSM_Spindle_Step        : BOOL;     // SM → mandril spindle: pulse to trigger one MC_MoveRelative step
+    rSM_Spindle_StepDist    : LREAL;    // SM → mandril spindle: step distance in degrees (signed)
+    bSM_Spindle_Jog         : BOOL;     // SM → mandril spindle: hold TRUE to jog
+    bSM_ShirtDisc_Step      : BOOL;     // SM → shirt disc: pulse to trigger one step
+    rSM_ShirtDisc_StepDist  : LREAL;    // SM → shirt disc: step distance in degrees (signed)
+    bSM_ShirtDisc_Jog       : BOOL;     // SM → shirt disc: hold TRUE to jog
+    bSM_Buzzer              : BOOL;     // SM → buzzer
+    rSM_HtrMandril_SP       : REAL;     // SM → mandril heater active setpoint (Load or Bond)
+    bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (0 mm)
+    rSM_RightApproach       : REAL;     // SM → right clamp approach point (mm), from the clamp table
+    rSM_LeftApproach        : REAL;     // SM → left clamp approach point (mm), from the clamp table
+    bClampSizeMissing       : BOOL;     // PLC → HMI: active recipe size has no row in GVL_Clamp.arClampTable
+
+    // HMI clamp / unclamp (levels, honoured only in manual mode)
+    bClamp_HMI_Clamp        : BOOL;     // HMI: clamp both servos (manual approach point, recipe pressure setpoint)
+    bClamp_HMI_Return       : BOOL;     // HMI: return both servos to 0 mm; cleared once both are home
+
+    // ================================================================
+    // PROCESS CYCLE STATUS  (PLC → HMI)
+    // ================================================================
+    bCycleRunning           : BOOL;     // TRUE while a production cycle is active
+    bCycleComplete          : BOOL;     // TRUE after a cycle completes; clears at next start
+    bCycleAborted           : BOOL;     // TRUE while SM is in ABORT state (waiting for home)
+    bInactivity             : BOOL;     // TRUE after 20 min idle in AUTO; cleared by cycle start or reset
+    nCurrentStep            : INT;      // Mirror of process SM state, for HMI
+
+    // Process area state machine — called from MAIN
+    fbProcessArea1          : FB_ProcessArea1;
+
+END_VAR
+
+VAR_GLOBAL PERSISTENT
+    // ================================================================
+    // PRODUCTION DATA  (PLC → HMI) — PERSISTENT: survives restarts & downloads
+    // Written by FB_ProductionData_Area1 (called from FB_ProcessArea1)
+    // ================================================================
+    arCycleRecords  : ARRAY[0..19] OF ST_CycleRecord;  // Per-operator+recipe combination log
+    nRecordCount    : UDINT;                            // Valid entries in arCycleRecords
+    nTotalCycles    : UDINT;                            // Total cycles since last reset
+
+    // Per-recipe totals (summed across all operators)
+    arRecipeRecords : ARRAY[0..9] OF ST_CountRecord;   // Cycles per recipe name
+    nRecipeCount    : UDINT;                            // Valid entries in arRecipeRecords
+
+    // Per-operator totals (summed across all recipes)
+    arOperatorRecords : ARRAY[0..9] OF ST_CountRecord; // Cycles per logged-in operator
+    nOperatorCount    : UDINT;                          // Valid entries in arOperatorRecords
+END_VAR
+
+VAR_GLOBAL
+    bCmdResetCycles  : BOOL;                             // Pulse: clears all cycle records + total
+    bCmdResetDetails : BOOL;                             // Pulse: clears breakdown records, keeps nTotalCycles
+
+    // ================================================================
+    // OPERATOR SESSION  (HMI Server → PLC)
+    // Written by the Node.js HMI server when an operator logs in/out.
+    // The PLC uses this to stamp cycle records.
+    // ================================================================
+    sCurrentOperator    : STRING(40);                    // Active operator name; blank when no one is logged in
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

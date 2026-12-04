@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="MAIN" Id="{e9fb3bb8-a04f-48d7-8f38-fb1c23af3532}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM MAIN
+VAR
+    (* 1-second periodic acquisition timer *)
+
+    bTimerEnable   : BOOL := TRUE;
+    bOneSecondTick : BOOL;
+    bHeartbeat     : BOOL;
+    nMainCycleCount : UDINT;
+    nSecondTickCount : UDINT;
+
+    (* Recipe management *)
+    fbRecipeManager          : FB_RecipeManager;
+
+    // ── Area / System mode rising-edge detectors ─────────────────────
+    _rtSysSetAuto            : R_TRIG;
+    _rtSysSetManual          : R_TRIG;
+    _rtA1SetAuto             : R_TRIG;
+    _rtA1SetManual           : R_TRIG;
+
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// ============================================================================
+// SYSTEM MODE
+// Toggle bAutoMode on rising-edge commands from HMI.
+// ============================================================================
+_rtSysSetAuto(CLK   := GVL_System.bCmdSetAutoMode);
+_rtSysSetManual(CLK := GVL_System.bCmdSetManualMode);
+IF _rtSysSetAuto.Q   THEN GVL_System.bAutoMode := TRUE;  END_IF
+IF _rtSysSetManual.Q THEN GVL_System.bAutoMode := FALSE; END_IF
+GVL_System.bManualMode := NOT GVL_System.bAutoMode;
+
+// ============================================================================
+// AREA MODE
+// Rules:
+//   • System in AUTO  → area is forced to AUTO regardless of HMI request.
+//   • System in MANUAL → the area can switch to MANUAL.
+//   • Area in AUTO    → all its devices get bForceAuto = TRUE (HMI buttons blocked).
+//   • Area in MANUAL  → per-device eMtr_x_OpMode / eHtr_x_OpMode are respected.
+// ============================================================================
+_rtA1SetAuto(CLK   := GVL_Area1.bCmdSetAreaAuto);
+_rtA1SetManual(CLK := GVL_Area1.bCmdSetAreaManual);
+IF GVL_System.bAutoMode OR _rtA1SetAuto.Q   THEN GVL_Area1.bAreaAutoMode := TRUE;  END_IF
+IF GVL_System.bManualMode AND _rtA1SetManual.Q THEN GVL_Area1.bAreaAutoMode := FALSE; END_IF
+GVL_Area1.bAreaManualMode := NOT GVL_Area1.bAreaAutoMode;
+
+// ============================================================================
+// TEMPERATURE SCALING
+// Mandril: 0-10 VDC analog input (0..32767 counts) = 0-500 °C sensor range.
+// Clamps: EL3314 thermocouple (0.1 °C per digit).
+// Convert raw INT PDO values to engineering-unit REAL before the area FB runs.
+// ============================================================================
+GVL_IO.rA1_HtrMandril_Temp      := LIMIT(0.0, INT_TO_REAL(GVL_IO.nA1_HtrMandril_Temp_Raw), 32767.0) * (500.0 / 32767.0);
+GVL_IO.rA1_HtrLeftClamp_Temp    := INT_TO_REAL(GVL_IO.nA1_HtrLeftClamp_Temp_Raw)   * 0.1;
+GVL_IO.rA1_HtrRightClamp_Temp   := INT_TO_REAL(GVL_IO.nA1_HtrRightClamp_Temp_Raw)  * 0.1;
+
+// Vacuum VFD speed feedback: 32767 = 100 %
+GVL_IO.rA1_Vacuum_SpeedFb       := INT_TO_REAL(GVL_IO.nA1_Vacuum_SpeedFb_Raw) / 327.67;
+
+// ============================================================================
+// PROCESS AREA STATE MACHINE
+// The FB internally coordinates: homing, state machine, device FB calls
+// (FB_ObjectMapping_Area1), alarm mapping (FB_Alarms_Area1), and cycle-count
+// tracking (FB_ProductionData_Area1).
+// ============================================================================
+GVL_Area1.fbProcessArea1();
+
+// MACHINE-LEVEL STATUS
+GVL_System.bMachineInFault := GVL_Area1.bAreaFault;
+GVL_System.bMachineReady   := GVL_Area1.bAreaReady;
+GVL_System.bMachineHomed   := GVL_Area1.bAreaHomed;
+
+// ============================================================================
+// ALARM SUMMARY
+// Area alarms are mapped inside FB_Alarms_Area1; bAnyArea1Alarm is written there.
+// ============================================================================
+GVL_Alarms.bAnySystemAlarm := GVL_Alarms.Alarm_0001
+                            OR GVL_Alarms.Alarm_0003;
+GVL_Alarms.bAnyAlarm := GVL_Alarms.bAnySystemAlarm OR GVL_Alarms.bAnyArea1Alarm;
+
+(* Recipe manager — call every cycle *)
+fbRecipeManager();]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <DUT Name="E_MotorType" Id="{c7d5cfcd-7766-4fb9-b7ce-d5618984751d}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+TYPE E_MotorType :
+(
+    ON_OFF := 0,    // Simple relay / contactor motor (pump, fan, conveyor).
+                    // Uses bOut_Run output; no MC axis required.
+    SERVO  := 1     // Servo drive via TwinCAT MC2 (Tc2_MC2 library).
+                    // Uses AXIS_REF passed through Axis VAR_IN_OUT parameter.
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

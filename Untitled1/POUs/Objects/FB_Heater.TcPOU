@@ -1,0 +1,448 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_Heater" Id="{c3d4e5f6-a7b8-49cc-dd01-ee4455667788}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_Heater  —  Heater Controller Function Block
+================================================================================
+  Controls a resistive heater element (relay, solid-state relay, or analog
+  proportional output) using deadband on/off control combined with a PID
+  duty-cycle output for proportional / PWM-driven actuators.
+
+  WIRING GUIDE:
+    bOut_Heater  → Heater relay coil / SSR gate / FB_DigitalOutputStd
+    rActualTemp  → Temperature transmitter / FB_AnalogInputStd (scaled to °)
+    rDutyCycle   → Optional: FB_AnalogOutputStd or external PWM block (0–100 %)
+
+  OPERATING MODES:
+    AUTO   — State machine drives bOut_Heater based on setpoint and deadband.
+    MANUAL — bHMI_HeaterOn directly drives bOut_Heater (bypass state machine).
+             State machine continues running so eState always reflects
+             process temperature.
+
+  CONTROL LOOP:
+    On/Off control  — bOut_Heater follows deadband hysteresis (state machine).
+    PID duty cycle  — rDutyCycle is computed every scan regardless of mode.
+                      Use it to drive an analog output or PWM SSR if needed.
+                      Kp / Ki / Kd are gain values; Ki and Kd absorb the
+                      sample-time factor (tune per actual PLC cycle time).
+
+  FAULT DETECTION:
+    bFault_NotHeating — Heater has been in the HEATING state continuously for
+                        longer than tAlarmDelay.  This indicates a failed
+                        element, open circuit, or loss of process heat.
+                        The fault latches and must be explicitly reset.
+    bFault_OverTemp   — Actual temperature has met or exceeded rMaxTemp.
+                        Immediate latch; heater de-energised on the same scan.
+                        Protects against runaway and hardware failure.
+    bFault_UnderTemp  — Actual temperature is at or below rMinTemp.
+                        Immediate latch; indicates a disconnected or failed
+                        thermocouple / temperature transmitter.
+
+  FEATURES:
+    - Auto and Manual operating modes  (E_HeaterOpMode)
+    - Deadband thermostat with configurable setpoint and hysteresis
+    - PID duty-cycle output (0.0 – 100.0 %) with integrator anti-windup
+    - Configurable not-heating alarm delay
+    - Over-temperature and under-temperature / sensor-loss fault detection
+    - Latching fault with rising-edge reset input
+    - Fault bypass input for commissioning / maintenance
+    - At-setpoint and ready status outputs
+================================================================================
+*)
+FUNCTION_BLOCK FB_Heater
+VAR_INPUT
+    // ----- Enable -------------------------------------------------------
+    bEnable             : BOOL;                 // Enable FB (FALSE = heater output off)
+
+    // ----- Operating Mode -----------------------------------------------
+    eOpMode             : E_HeaterOpMode;       // AUTO = 0 or MANUAL = 1
+
+    // ----- Temperature Control ------------------------------------------
+    rSetpoint           : REAL;                 // Desired temperature (engineering units, e.g. °C)
+    rDeadband           : REAL := 2.0;          // Hysteresis band total width; ±½ either side of setpoint
+    rActualTemp         : REAL;                 // Measured process temperature (same units as rSetpoint)
+
+    // ----- Temperature Limits -------------------------------------------
+    rMaxTemp            : REAL := 150.0;        // Over-temperature limit — immediate fault if actual >= rMaxTemp
+    rMinTemp            : REAL := 0.0;          // Under-temperature warning if actual <= rMinTemp (sensor-loss indication)
+
+    // ----- At-Setpoint Band ---------------------------------------------
+    rBand_Below         : REAL := 1.0;          // Degrees below setpoint still considered at-setpoint
+    rBand_Above         : REAL := 5.0;          // Degrees above setpoint still considered at-setpoint
+
+    // ----- PID Tuning (for analog / PWM SSR output) ---------------------
+    rKp                 : REAL := 1.0;          // Proportional gain (output-% per degree error)
+    rKi                 : REAL := 0.0;          // Integral gain per scan cycle (tune with cycle time in mind)
+    rKd                 : REAL := 0.0;          // Derivative gain per scan cycle
+
+    // ----- PID/PWM SSR Control ------------------------------------------
+    bPwmMode            : BOOL;                 // TRUE: PID output drives SSR via time-proportional PWM
+    tPwmPeriod          : TIME := T#2S;         // PWM cycle period — 1 to 5 s is typical for SSR
+    rPidStartBand       : REAL := 15.0;         // Full power below (SP - band); hand off to PID inside this band
+
+    // ----- Not-Heating Detection ----------------------------------------
+    rMinTempRise        : REAL := 2.0;          // Min temperature rise (°) expected over tAlarmDelay while heating
+
+    // ----- Alarm / Fault ------------------------------------------------
+    tAlarmDelay         : TIME := T#2M;         // Check window: if temp has not risen by rMinTempRise, fault
+
+    // ----- Fault Management --------------------------------------------
+    bBypassFault        : BOOL;                 // TRUE: continue operating despite active fault
+    bResetFault         : BOOL;                 // Rising edge: clear latched fault and reset PID integrator
+
+    // ----- Manual / HMI Command (used when eOpMode = MANUAL) -----------
+    bHMI_HeaterOn       : BOOL;                 // HMI: energise heater (manual mode only)
+
+    // ----- Mode Override ------------------------------------------------
+    bForceAuto          : BOOL;                 // TRUE: ignore eOpMode and treat as AUTO.
+                                                // Use this when a parent area or system is
+                                                // in AUTO mode to block any HMI manual override.
+END_VAR
+
+VAR_OUTPUT
+    // ----- Heater Output (wire to DO / SSR / FB_DigitalOutputStd) ------
+    bOut_Heater         : BOOL;                 // Energise heater relay or SSR
+
+    // ----- Duty Cycle Outputs -------------------------------------------
+    rDutyCycle          : REAL;                 // Measured ON-time fraction over 5-min window (0-100%) — heater health indicator
+    rDutyCycle_PID      : REAL;                 // PID computed output (0-100%) — use to drive PWM SSR or analog output
+
+    // ----- Status Outputs -----------------------------------------------
+    bAtSetpoint         : BOOL;                 // Actual temperature within deadband of setpoint
+    bFault              : BOOL;                 // Any fault latched
+    bFault_NotHeating   : BOOL;                 // Heater on but temperature did not rise within tAlarmDelay
+    bFault_OverTemp     : BOOL;                 // Actual temperature >= rMaxTemp (over-temperature / runaway)
+    bFault_UnderTemp    : BOOL;                 // Actual temperature <= rMinTemp (sensor failure / open circuit)
+    bReady              : BOOL;                 // Enabled with no fault (or fault bypassed)
+    eState              : E_HeaterState;        // Current state machine state
+END_VAR
+
+VAR
+    _rtResetFault       : R_TRIG;               // Rising-edge detector: bResetFault
+    _tonAlarm           : TON;                  // Not-heating watchdog timer
+    _bFaultLatch        : BOOL;                 // Internal latched fault flag
+    _bFault_NotHeating  : BOOL;                 // Internal: not-heating fault flag
+    _bFault_OverTemp    : BOOL;                 // Internal: over-temperature fault flag
+    _bFault_UnderTemp   : BOOL;                 // Internal: under-temperature / sensor-loss fault flag
+
+    // Windowed duty cycle state ------------------------------------------
+    _tonWindow          : TON;                  // 5-minute duty cycle measurement window
+    _nScansOn           : UDINT;                // Scans with heater ON within current window
+    _nScansInWindow     : UDINT;                // Total scans within current window
+
+    // PID internal state -------------------------------------------------
+    _rError             : REAL;                 // Current temperature error (setpoint - actual)
+    _rPrevError         : REAL;                 // Previous scan error (for derivative term)
+    _rIntegral          : REAL;                 // Accumulated integral term
+    _rPidRaw            : REAL;                 // Raw PID output before clamping
+    _rPwmDutyLimit      : REAL;                 // Dynamic PWM limit near setpoint to avoid thermal overshoot
+    _rPwmDutyCmd        : REAL;                 // Final PWM duty command after near-setpoint limiting
+
+    // Not-heating tracking -----------------------------------------------
+    _bWasHeating        : BOOL;                 // Previous scan: was in HEATING state
+    _rTempAtHeatingStart : REAL;               // Temperature captured at start of each check window
+
+    // PWM ----------------------------------------------------------------
+    _tonPwm             : TON;                  // Self-resetting cycle timer for time-proportional PWM
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[
+// ============================================================
+// 1.  Fault Reset — rising edge on bResetFault clears all latches
+//     and resets the PID integrator to avoid integrator wind-up carry-over.
+// ============================================================
+_rtResetFault(CLK := bResetFault);
+IF _rtResetFault.Q THEN
+    _bFaultLatch         := FALSE;
+    _bFault_NotHeating   := FALSE;
+    _bFault_OverTemp     := FALSE;
+    _bFault_UnderTemp    := FALSE;
+    _rIntegral           := 0.0;
+    _rPrevError          := 0.0;
+    _rTempAtHeatingStart := 0.0;
+    _bWasHeating         := FALSE;
+END_IF
+
+// ============================================================
+// 2.  Temperature Limit Checks — evaluated every scan before state machine.
+//     Over-temp runs ALWAYS (regardless of bEnable) — it is a hardware safety
+//     check and must fire even when the heater is disabled.
+//     Under-temp only checked while enabled (avoids nuisance on cold startup).
+// ============================================================
+
+// Over-temperature: always monitored — latches and de-energises on same scan.
+IF rActualTemp >= rMaxTemp THEN
+    _bFault_OverTemp := TRUE;
+    _bFaultLatch     := TRUE;
+END_IF
+
+IF bEnable THEN
+    // Under-temperature: thermocouple disconnected, open circuit, or failed transmitter.
+    // Flagged as a WARNING only — does NOT latch a hard fault or stop the heater.
+    IF rActualTemp <= rMinTemp AND eState <> E_HeaterState.DISABLED THEN
+        _bFault_UnderTemp := TRUE;
+    END_IF
+END_IF
+
+// ============================================================
+// 3.  State Machine
+// ============================================================
+CASE eState OF
+
+    // ----------------------------------------------------------
+    E_HeaterState.DISABLED:
+    // All outputs off. On enable, initialise state from temperature feedback.
+    // ----------------------------------------------------------
+        bOut_Heater := FALSE;
+        _rIntegral  := 0.0;
+        _rPrevError := 0.0;
+        IF bEnable THEN
+            IF rActualTemp >= (rSetpoint + rDeadband / 2.0) THEN
+                eState := E_HeaterState.STANDBY;
+            ELSIF rActualTemp >= (rSetpoint - rDeadband / 2.0) THEN
+                eState := E_HeaterState.AT_SETPOINT;
+            ELSE
+                eState := E_HeaterState.HEATING;
+            END_IF
+        END_IF
+
+    // ----------------------------------------------------------
+    E_HeaterState.STANDBY:
+    // Enabled; temperature is satisfied (above band). Heater off.
+    // Transition to HEATING if temperature drops below the lower band edge.
+    // ----------------------------------------------------------
+        bOut_Heater := FALSE;
+        IF NOT bEnable THEN
+            eState := E_HeaterState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_HeaterState.FAULT;
+        ELSIF rActualTemp < (rSetpoint - rDeadband ) THEN
+            eState := E_HeaterState.HEATING;
+        ELSIF rActualTemp <= (rSetpoint + rDeadband ) THEN
+            // Temperature cooled back into the deadband
+            eState := E_HeaterState.AT_SETPOINT;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_HeaterState.HEATING:
+    // Temperature below setpoint band; heater energised.
+    // Not-heating alarm watchdog running.
+    // ----------------------------------------------------------
+        bOut_Heater := TRUE;
+        IF NOT bEnable THEN
+            eState := E_HeaterState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_HeaterState.FAULT;
+        ELSIF rActualTemp >= (rSetpoint - rDeadband / 2.0) THEN
+            eState := E_HeaterState.AT_SETPOINT;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_HeaterState.AT_SETPOINT:
+    // Temperature within deadband. Heater off; hysteresis holds it here
+    // until temperature drops below the lower band edge.
+    // ----------------------------------------------------------
+        bOut_Heater := FALSE;
+        IF NOT bEnable THEN
+            eState := E_HeaterState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_HeaterState.FAULT;
+        ELSIF rActualTemp < (rSetpoint - rDeadband / 2.0) THEN
+            eState := E_HeaterState.HEATING;
+        ELSIF rActualTemp > (rSetpoint + rDeadband / 2.0) THEN
+            eState := E_HeaterState.STANDBY;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_HeaterState.FAULT:
+    // Heater de-energised. Stays here until fault is reset (or bypassed).
+    // bBypassFault allows temporary operation without clearing the latch.
+    // ----------------------------------------------------------
+        bOut_Heater := FALSE;
+        IF NOT bEnable THEN
+            eState := E_HeaterState.DISABLED;
+        ELSIF NOT _bFaultLatch OR bBypassFault THEN
+            // Fault cleared or bypassed — re-evaluate temperature position
+            IF rActualTemp >= (rSetpoint + rDeadband / 2.0) THEN
+                eState := E_HeaterState.STANDBY;
+            ELSIF rActualTemp >= (rSetpoint - rDeadband / 2.0) THEN
+                eState := E_HeaterState.AT_SETPOINT;
+            ELSE
+                eState := E_HeaterState.HEATING;
+            END_IF
+        END_IF
+
+    ELSE
+        // Unknown state — recover to STANDBY (safe: heater off)
+        eState := E_HeaterState.STANDBY;
+
+END_CASE
+
+// ============================================================
+// 4.  Manual Mode Override
+//     In MANUAL mode the HMI command drives bOut_Heater directly.
+//     The state machine still runs so eState always reflects actual temperature.
+//     bForceAuto suppresses this override: when TRUE the heater only responds
+//     to the auto state machine even if eOpMode = MANUAL.
+// ============================================================
+IF eOpMode = E_HeaterOpMode.MANUAL AND NOT bForceAuto AND bEnable THEN
+    bOut_Heater := bHMI_HeaterOn;
+END_IF
+
+// Disable override: if not enabled, force output off regardless of mode.
+IF NOT bEnable THEN
+    bOut_Heater := FALSE;
+END_IF
+
+// ============================================================
+// 5.  Not-Heating Watchdog
+//     Timer runs while in HEATING state.  Every tAlarmDelay (2 min)
+//     the temperature is compared against the baseline captured at
+//     the start of that window.  If the rise is less than rMinTempRise
+//     the element is considered failed and a fault is latched.
+//     If the temperature IS rising, the baseline and timer are reset
+//     so normal slow heat-up is not penalised.
+// ============================================================
+
+// Capture baseline temperature on entry to HEATING state
+IF eState = E_HeaterState.HEATING AND NOT _bWasHeating THEN
+    _rTempAtHeatingStart := rActualTemp;
+END_IF
+_bWasHeating := (eState = E_HeaterState.HEATING);
+
+_tonAlarm(IN := (eState = E_HeaterState.HEATING), PT := tAlarmDelay);
+
+IF _tonAlarm.Q THEN
+    IF rActualTemp > (_rTempAtHeatingStart + rMinTempRise) THEN
+        // Temperature IS rising — advance baseline and restart window
+        _rTempAtHeatingStart := rActualTemp;
+        _tonAlarm(IN := FALSE, PT := tAlarmDelay);
+    ELSE
+        // Temperature NOT moving — element fault
+        _bFault_NotHeating := TRUE;
+        _bFaultLatch       := TRUE;
+    END_IF
+END_IF
+
+// ============================================================
+// 6.  PID Output  +  Windowed Duty Cycle (Health Indicator)
+// ============================================================
+
+// --- PID: position-form with anti-windup (for PWM SSR / analog output) ---
+_rError  := rSetpoint - rActualTemp;
+_rPidRaw := (rKp * _rError) + _rIntegral + (rKd * (_rError - _rPrevError));
+
+IF _rPidRaw > 80.0 THEN
+    rDutyCycle_PID := 80.0;
+ELSIF _rPidRaw < 0.0 THEN
+    rDutyCycle_PID := 0.0;
+ELSE
+    rDutyCycle_PID := _rPidRaw;
+END_IF
+
+// Anti-windup: only integrate when output is not saturated in the error direction
+IF NOT (_rPidRaw >= 80.0 AND _rError > 0.0) AND
+   NOT (_rPidRaw <= 0.0  AND _rError < 0.0) THEN
+    _rIntegral := _rIntegral + (rKi * _rError);
+END_IF
+_rPrevError := _rError;
+
+// --- Windowed duty cycle: measured ON-fraction over 5 min (health indicator) ---
+_nScansInWindow := _nScansInWindow + 1;
+IF bOut_Heater THEN _nScansOn := _nScansOn + 1; END_IF
+
+_tonWindow(IN := TRUE, PT := T#5M);
+IF _tonWindow.Q THEN
+    IF _nScansInWindow > 0 THEN
+        rDutyCycle := UDINT_TO_REAL(_nScansOn) / UDINT_TO_REAL(_nScansInWindow) * 100.0;
+    END_IF
+    _nScansOn       := 0;
+    _nScansInWindow := 0;
+    _tonWindow(IN := FALSE, PT := T#5M);
+END_IF
+
+// ============================================================
+// 6b. PID/PWM SSR Control — time-proportional switching
+//     Only active in AUTO mode (or bForceAuto) when bPwmMode = TRUE.
+//     bOut_Heater is ON for the leading (rDutyCycle_PID / 100) fraction of
+//     each tPwmPeriod cycle.  The deadband state machine continues running
+//     for eState, fault detection, and at-setpoint reporting.
+// ============================================================
+IF bPwmMode AND bEnable
+   AND (eOpMode = E_HeaterOpMode.AUTO OR bForceAuto)
+   AND eState <> E_HeaterState.DISABLED
+   AND eState <> E_HeaterState.FAULT THEN
+
+    // For high thermal-mass tools, never energize at/above setpoint.
+    // This prevents heat soak overshoot from continued SSR pulses near SP.
+    IF rActualTemp >= rSetpoint THEN
+        bOut_Heater := FALSE;
+        _tonPwm(IN := FALSE);
+        IF _rIntegral > 0.0 THEN
+            _rIntegral := _rIntegral * 0.90; // Bleed stored heat demand while above SP
+        END_IF
+    // Fast warmup: run full power until temperature reaches SP - rPidStartBand.
+    ELSIF rActualTemp <= (rSetpoint - rPidStartBand) THEN
+        bOut_Heater := TRUE;
+        _tonPwm(IN := FALSE);
+        _rIntegral := 0.0; // Prevent integrator windup before PID takeover
+    ELSE
+        // Limit duty near SP, but keep enough authority to avoid stalling below SP.
+        IF _rError <= 0.5 THEN
+            _rPwmDutyLimit := 10.0;
+        ELSIF _rError <= 2.0 THEN
+            _rPwmDutyLimit := 24.0;
+        ELSIF _rError <= 5.0 THEN
+            _rPwmDutyLimit := 32.0;
+        ELSE
+            _rPwmDutyLimit := 50.0;
+        END_IF
+
+        _rPwmDutyCmd := MIN(rDutyCycle_PID, _rPwmDutyLimit);
+
+        IF _rPwmDutyCmd >= 100.0 THEN
+            // Full power — hold ON continuously; no cycling needed
+            bOut_Heater := TRUE;
+            _tonPwm(IN := FALSE);
+        ELSIF _rPwmDutyCmd <= 0.0 THEN
+        // Zero output — hold OFF; no cycling needed
+            bOut_Heater := FALSE;
+            _tonPwm(IN := FALSE);
+        ELSE
+            // Proportional: ON for the leading fraction of each PWM period
+            _tonPwm(IN := NOT _tonPwm.Q, PT := tPwmPeriod);
+            bOut_Heater := _tonPwm.ET < UDINT_TO_TIME(
+                               REAL_TO_UDINT(_rPwmDutyCmd / 100.0
+                                   * DWORD_TO_REAL(TIME_TO_DWORD(tPwmPeriod))));
+        END_IF
+    END_IF
+
+ELSE
+    // Not in PWM mode, or disabled/fault — reset cycle timer
+    _tonPwm(IN := FALSE);
+    // In PWM mode with fault or disabled: guarantee output is de-energised
+    IF bPwmMode THEN bOut_Heater := FALSE; END_IF
+END_IF
+
+// ============================================================
+// 7.  Output Status
+// ============================================================
+bAtSetpoint       := bEnable
+                     AND (rActualTemp >= (rSetpoint - rBand_Below))
+                     AND (rActualTemp <= (rSetpoint + rBand_Above));
+bFault            := _bFaultLatch;
+bFault_NotHeating := _bFault_NotHeating;
+bFault_OverTemp   := _bFault_OverTemp;
+bFault_UnderTemp  := _bFault_UnderTemp;
+bReady            := bEnable AND (NOT _bFaultLatch OR bBypassFault);
+]]></ST>
+    </Implementation>
+    <LineIds Name="FB_Heater">
+      <LineId Id="3" Count="151" />
+      <LineId Id="2" Count="0" />
+      <LineId Id="156" Count="108" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

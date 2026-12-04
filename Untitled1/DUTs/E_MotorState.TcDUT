@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <DUT Name="E_MotorState" Id="{218b9913-f037-48c8-9ac5-42b8cae77f01}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+TYPE E_MotorState :
+(
+    DISABLED := 0,  // bEnable = FALSE; all outputs off, axis unpowered
+    STANDBY  := 1,  // Enabled and powered (servo); axis ready, awaiting command
+    RUNNING  := 2,  // ON_OFF: relay on | SERVO: moving at target velocity (jog / auto)
+    STEPPING    := 3,  // SERVO only: incremental relative move in progress
+    STOPPING    := 4,  // SERVO only: MC_Halt executing; decelerating to rest
+    FAULT       := 5,  // Latched fault; outputs off, axis unpowered until reset
+    POSITIONING := 6,  // SERVO only: MC_MoveAbsolute in progress (HMI manual command)
+    HOMING      := 7   // SERVO only: MC_Home in progress (real PLC-triggered referencing;
+                        // no physical home switch — writes rHomePosition to actual position)
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

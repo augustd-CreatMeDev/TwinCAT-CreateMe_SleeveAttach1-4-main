@@ -1,0 +1,23 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_AnalogInputStd" Id="{9d56127d-380f-4adf-995b-e0f4c69e35f4}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_AnalogInputStd
+VAR_INPUT
+    nRawIn : INT;
+    fScaleGain : LREAL := 1.0;
+    fScaleOffset : LREAL := 0.0;
+END_VAR
+VAR_OUTPUT
+    fValue : LREAL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[fValue := INT_TO_LREAL(nRawIn) * fScaleGain + fScaleOffset;
+]]></ST>
+    </Implementation>
+    <LineIds Name="FB_AnalogInputStd">
+      <LineId Id="3" Count="0" />
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

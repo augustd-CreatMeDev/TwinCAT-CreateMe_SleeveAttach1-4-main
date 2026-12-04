@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_System" Id="{D1E2F3A4-B5C6-47D7-E8F9-0A1B2C3D4E5F}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    // ================================================================
+    // PLC HEARTBEAT
+    // ================================================================
+    bHeartbeat          : BOOL;         // Toggles every second — monitor from HMI watchdog
+    bHeartbeatLow       : BOOL;         // Complement of bHeartbeat (for HMI red/green indicator)
+    nScanCycleCount     : UDINT;        // Increments every PLC scan (wraps at max UDINT)
+    nSecondTickCount    : UDINT;        // Increments every second
+
+    // ================================================================
+    // USER / OPERATOR SESSION  (HMI → PLC)
+    // ================================================================
+    sLoggedInUser       : STRING(40);   // Active user name — written by HMI on full-view login/logout
+    bUserLoggedIn       : BOOL;         // TRUE while a user is logged in on a full-view PC
+
+    // ================================================================
+    // MACHINE MODE  (HMI → PLC)
+    // ================================================================
+    bAutoMode           : BOOL := TRUE; // TRUE = Auto (PLC-driven); FALSE = Manual (HMI-driven)
+    bManualMode         : BOOL;         // Complement of bAutoMode — written by PLC each scan
+    bCmdSetAutoMode     : BOOL;         // Rising edge: request switch to AUTO mode
+    bCmdSetManualMode   : BOOL;         // Rising edge: request switch to MANUAL mode
+
+    // ================================================================
+    // MACHINE COMMANDS  (HMI → PLC)
+    // ================================================================
+    bCmdMachineHome     : BOOL;         // Level: bring the machine to home
+                                        // All axes home; heaters disabled while TRUE
+    bCmdResetFaults     : BOOL;         // Rising edge: reset all latched fault flags across all areas
+
+    // ================================================================
+    // MACHINE STATUS  (PLC → HMI)
+    // ================================================================
+    bMachineReady       : BOOL;         // TRUE when machine is fully homed and no active faults
+    bMachineInFault     : BOOL;         // TRUE when any latched fault is present (mirrors GVL_Alarms summary)
+    bMachineHomed       : BOOL;         // TRUE when the homing sequence has completed
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

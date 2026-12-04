@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <GVL Name="GVL_Clamp" Id="{e2f3a4b5-c6d7-4e8f-9a01-b2c3d4e5f607}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL PERSISTENT
+    // ================================================================
+    // CLAMP GEOMETRY TABLE  (edited from the HMI)
+    // Home = 0 mm for both clamps; positive = toward the mandril.
+    // The row whose sSize equals the active recipe's sSize gives the
+    // approach points used in AUTO.
+    // ================================================================
+    arClampTable        : ARRAY[0..9] OF ST_ClampGeometry;
+
+    // ================================================================
+    // CLAMP MOTION SETTINGS
+    // ================================================================
+    rRapidSpeed         : REAL := 100.0;    // mm/s — home to approach point, and return
+    rSlowSpeed          : REAL := 5.0;      // mm/s — approach point to the pressure setpoint
+    rMaxTravel          : REAL := 150.0;    // mm   — over-travel limit while closing slowly
+    rTorquePerPressure  : REAL := 1.0;      // Drive torque units per pressure-setpoint unit (verify on the machine)
+    rManualApproachMm   : REAL := 40.0;     // mm   — slow-down point used by the HMI CLAMP button
+    rPosTolerance       : REAL := 0.5;      // mm   — "at position" band
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

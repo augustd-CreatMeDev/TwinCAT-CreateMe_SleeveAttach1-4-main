@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <DUT Name="ST_ClampGeometry" Id="{d1e2f3a4-b5c6-4d7e-8f90-a1b2c3d4e5f6}">
+    <Declaration><![CDATA[TYPE ST_ClampGeometry :
+STRUCT
+    sSize           : STRING(40) := '';     (* Recipe size this row applies to (matches ST_Recipe.sSize) *)
+    rRightApproach  : REAL := 0.0;          (* Right clamp: end of rapid move / start of slow approach  [mm from home] *)
+    rLeftApproach   : REAL := 0.0;          (* Left clamp:  end of rapid move / start of slow approach  [mm from home] *)
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

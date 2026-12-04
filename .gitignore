@@ -1,0 +1,33 @@
+# Visual Studio / TwinCAT XAE
+.vs/
+*.suo
+*.user
+*.~u
+*.bak
+*.tmp
+
+# TwinCAT generated / build output
+_Boot/
+_CompileInfo/
+_Libraries/
+*.compileinfo
+*.tpy
+*.tclrs
+LineIDs.dbg
+*.bootdata
+*.bootdata-old
+*.tizip
+
+# HMI (Node)
+node_modules/
+hmi/client/dist/
+hmi/dist/
+hmi/*.log
+hmi/*.out
+
+# HMI credentials - do not commit
+hmi/users.json
+
+# OS / editor
+Thumbs.db
+.DS_Store

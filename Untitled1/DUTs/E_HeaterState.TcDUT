@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_HeaterState" Id="{A1B2C3D4-E5F6-47AA-BB01-CC2233445566}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+TYPE E_HeaterState :
+(
+    DISABLED     := 0,  // bEnable = FALSE; heater output de-energised
+    STANDBY      := 1,  // Enabled; actual temperature above setpoint band, no heating needed
+    HEATING      := 2,  // Heater energised; actual below (setpoint - deadband/2)
+    AT_SETPOINT  := 3,  // Actual temperature within deadband of setpoint
+    FAULT        := 4   // Latched fault; heater de-energised until reset
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

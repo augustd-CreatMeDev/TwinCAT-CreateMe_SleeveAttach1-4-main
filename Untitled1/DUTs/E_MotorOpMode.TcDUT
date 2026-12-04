@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_MotorOpMode" Id="{C5D6E7F8-A9B0-4BCC-DD01-EE7788990011}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+TYPE E_MotorOpMode :
+(
+    AUTO   := 0,    // Motor commanded by PLC automation logic (bCmd_Run / rCmd_Velocity)
+    MANUAL := 1     // Motor commanded by HMI operator inputs (bHMI_Run / bHMI_Jog* / bHMI_Step*)
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

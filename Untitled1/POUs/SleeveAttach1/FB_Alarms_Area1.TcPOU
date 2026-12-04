@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_Alarms_Area1" Id="{a1002001-0001-4001-8001-000000000001}" SpecialFunc="None">
+    <Declaration><![CDATA[(*===========================================================================
+  FB_Alarms_Area1  —  Area 1 (Sleeve Attach 1.4) Alarm Mapping
+===========================================================================
+  Maps device FB fault outputs to GVL_Alarms bits and computes the
+  bAnyArea1Alarm summary flag.  Called every scan from FB_ProcessArea1.
+===========================================================================*)
+FUNCTION_BLOCK FB_Alarms_Area1
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// ── E-Stop (Alarm ID 1000) ──────────────────────────────────────────────────
+GVL_Alarms.Alarm_1000 := NOT GVL_IO.bA1_EStop;     // NC: FALSE = circuit open = E-Stop active
+
+// ── Safety Door (Alarm ID 1010) ──────────────────────────────────────────
+GVL_Alarms.Alarm_1010 := NOT GVL_IO.bA1_SafetyDoor;  // FALSE = door open = alarm active
+
+// ── Mandril Heater (Alarm IDs 1100–1102) ──────────────────────────────────
+GVL_Alarms.Alarm_1100 := GVL_Area1.fbHtr_Mandril.bFault_NotHeating;
+GVL_Alarms.Alarm_1101 := GVL_Area1.fbHtr_Mandril.bFault_OverTemp;
+GVL_Alarms.Alarm_1102 := GVL_Area1.fbHtr_Mandril.bFault_UnderTemp;
+
+// ── Left Clamp Heater (Alarm IDs 1103–1105) ───────────────────────────────
+GVL_Alarms.Alarm_1103 := GVL_Area1.fbHtr_LeftClamp.bFault_NotHeating;
+GVL_Alarms.Alarm_1104 := GVL_Area1.fbHtr_LeftClamp.bFault_OverTemp;
+GVL_Alarms.Alarm_1105 := GVL_Area1.fbHtr_LeftClamp.bFault_UnderTemp;
+
+// ── Right Clamp Heater (Alarm IDs 1106–1108) ──────────────────────────────
+GVL_Alarms.Alarm_1106 := GVL_Area1.fbHtr_RightClamp.bFault_NotHeating;
+GVL_Alarms.Alarm_1107 := GVL_Area1.fbHtr_RightClamp.bFault_OverTemp;
+GVL_Alarms.Alarm_1108 := GVL_Area1.fbHtr_RightClamp.bFault_UnderTemp;
+
+// ── Motors (Alarm IDs 1150–1154) ──────────────────────────────────────────
+GVL_Alarms.Alarm_1150 := GVL_Area1.fbMtr_MandrilSpindle.bFault;
+GVL_Alarms.Alarm_1151 := GVL_Area1.fbMtr_Vacuum.bFault;
+GVL_Alarms.Alarm_1152 := GVL_Area1.fbMtr_ShirtDisc.bFault;
+GVL_Alarms.Alarm_1153 := GVL_Area1.fbMtr_RightClamp.bFault;
+GVL_Alarms.Alarm_1154 := GVL_Area1.fbMtr_LeftClamp.bFault;
+GVL_Alarms.Alarm_1155 := GVL_Area1.fbClamp_Right.bFault_OverTravel;
+GVL_Alarms.Alarm_1156 := GVL_Area1.fbClamp_Left.bFault_OverTravel;
+GVL_Alarms.Alarm_1160 := GVL_Area1.bClampSizeMissing;
+
+// ── Inactivity (Alarm ID 1200) ──────────────────────────────────────────────
+GVL_Alarms.Alarm_1200 := GVL_Area1.bInactivity;  // Heaters off due to 20 min inactivity
+
+// ── Area 1 summary flag ─────────────────────────────────────────────────────
+GVL_Alarms.bAnyArea1Alarm :=
+    GVL_Alarms.Alarm_1000
+    OR GVL_Alarms.Alarm_1010
+    OR GVL_Alarms.Alarm_1100 OR GVL_Alarms.Alarm_1101 OR GVL_Alarms.Alarm_1102
+    OR GVL_Alarms.Alarm_1103 OR GVL_Alarms.Alarm_1104 OR GVL_Alarms.Alarm_1105
+    OR GVL_Alarms.Alarm_1106 OR GVL_Alarms.Alarm_1107 OR GVL_Alarms.Alarm_1108
+    OR GVL_Alarms.Alarm_1150 OR GVL_Alarms.Alarm_1151 OR GVL_Alarms.Alarm_1152
+    OR GVL_Alarms.Alarm_1153 OR GVL_Alarms.Alarm_1154
+    OR GVL_Alarms.Alarm_1155 OR GVL_Alarms.Alarm_1156 OR GVL_Alarms.Alarm_1160
+    OR GVL_Alarms.Alarm_1200;
+
+// ── Safety door status (HMI display)
+GVL_Area1.bSafetyDoorOpen := GVL_Alarms.Alarm_1010;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

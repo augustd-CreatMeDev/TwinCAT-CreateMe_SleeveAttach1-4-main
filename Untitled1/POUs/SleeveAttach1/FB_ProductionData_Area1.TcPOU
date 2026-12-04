@@ -1,0 +1,135 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_ProductionData_Area1" Id="{a1004001-0001-4001-8001-000000000001}" SpecialFunc="None">
+    <Declaration><![CDATA[(*===========================================================================
+  FB_ProductionData_Area1  —  Area 1 (Sleeve Attach 1) Cycle Count Tracking
+===========================================================================
+  Detects each completed production cycle (rising edge of bCycleComplete)
+  and increments a per-operator / per-recipe record in GVL_Area1.arCycleRecords.
+
+  Data structure in GVL_Area1:
+    arCycleRecords[0..19] : ARRAY OF ST_CycleRecord  — circular log
+    nRecordCount          : UDINT  — number of unique operator+recipe entries
+    nTotalCycles          : UDINT  — total cycles since last reset
+    bCmdResetCycles       : BOOL   — HMI pulses this to clear all counters
+
+  The logged operator is GVL_System.sLoggedInUser at the moment of cycle
+  completion.  The logged recipe is GVL_Recipe.sActiveRecipeName_A1.
+  If no operator is logged in the record stores 'Unattended'.
+===========================================================================*)
+FUNCTION_BLOCK FB_ProductionData_Area1
+VAR
+    _rtCycleComplete : R_TRIG;          // Rising edge detector on bCycleComplete
+    _i               : INT;             // Loop index
+    _bFound          : BOOL;            // Set TRUE when matching record located
+    _sOperator       : STRING(40);      // Snapshot: operator at cycle end
+    _sRecipe         : STRING(40);      // Snapshot: recipe at cycle end
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// ── Reset all records on command ──────────────────────────────────────────
+IF GVL_Area1.bCmdResetCycles THEN
+    GVL_Area1.bCmdResetCycles := FALSE;
+    FOR _i := 0 TO 19 DO
+        GVL_Area1.arCycleRecords[_i].sOperator := '';
+        GVL_Area1.arCycleRecords[_i].sRecipe   := '';
+        GVL_Area1.arCycleRecords[_i].nCount    := 0;
+    END_FOR
+    FOR _i := 0 TO 9 DO
+        GVL_Area1.arRecipeRecords[_i].sName   := '';
+        GVL_Area1.arRecipeRecords[_i].nCount  := 0;
+        GVL_Area1.arOperatorRecords[_i].sName  := '';
+        GVL_Area1.arOperatorRecords[_i].nCount := 0;
+    END_FOR
+    GVL_Area1.nRecordCount   := 0;
+    GVL_Area1.nTotalCycles   := 0;
+    GVL_Area1.nRecipeCount   := 0;
+    GVL_Area1.nOperatorCount := 0;
+END_IF
+
+// ── Reset breakdown records only (keep nTotalCycles) ──────────────────────
+IF GVL_Area1.bCmdResetDetails THEN
+    GVL_Area1.bCmdResetDetails := FALSE;
+    FOR _i := 0 TO 19 DO
+        GVL_Area1.arCycleRecords[_i].sOperator := '';
+        GVL_Area1.arCycleRecords[_i].sRecipe   := '';
+        GVL_Area1.arCycleRecords[_i].nCount    := 0;
+    END_FOR
+    FOR _i := 0 TO 9 DO
+        GVL_Area1.arRecipeRecords[_i].sName   := '';
+        GVL_Area1.arRecipeRecords[_i].nCount  := 0;
+        GVL_Area1.arOperatorRecords[_i].sName  := '';
+        GVL_Area1.arOperatorRecords[_i].nCount := 0;
+    END_FOR
+    GVL_Area1.nRecordCount   := 0;
+    GVL_Area1.nRecipeCount   := 0;
+    GVL_Area1.nOperatorCount := 0;
+    // nTotalCycles intentionally NOT cleared
+END_IF
+
+// ── Rising-edge detect on cycle complete ──────────────────────────────────
+_rtCycleComplete(CLK := GVL_Area1.bCycleComplete);
+
+IF _rtCycleComplete.Q THEN
+    GVL_Area1.nTotalCycles := GVL_Area1.nTotalCycles + 1;
+
+    // Snapshot operator and recipe name; use 'Unattended' when no operator is logged in at this station
+    _sOperator := SEL(GVL_Area1.sCurrentOperator = '', GVL_Area1.sCurrentOperator, 'Unattended');
+    _sRecipe   := GVL_Recipe.sActiveRecipeName_A1;
+    IF _sRecipe = '' OR _sRecipe = 'None' THEN _sRecipe := '(No Recipe)'; END_IF
+
+    // ── Operator+Recipe combination record ────────────────────────────────
+    _bFound := FALSE;
+    FOR _i := 0 TO UDINT_TO_INT(GVL_Area1.nRecordCount) - 1 DO
+        IF GVL_Area1.arCycleRecords[_i].sOperator = _sOperator
+           AND GVL_Area1.arCycleRecords[_i].sRecipe = _sRecipe THEN
+            GVL_Area1.arCycleRecords[_i].nCount := GVL_Area1.arCycleRecords[_i].nCount + 1;
+            _bFound := TRUE;
+            EXIT;
+        END_IF
+    END_FOR
+    IF NOT _bFound AND GVL_Area1.nRecordCount < 20 THEN
+        GVL_Area1.arCycleRecords[GVL_Area1.nRecordCount].sOperator := _sOperator;
+        GVL_Area1.arCycleRecords[GVL_Area1.nRecordCount].sRecipe   := _sRecipe;
+        GVL_Area1.arCycleRecords[GVL_Area1.nRecordCount].nCount    := 1;
+        GVL_Area1.nRecordCount := GVL_Area1.nRecordCount + 1;
+    END_IF
+
+    // ── Per-recipe total ──────────────────────────────────────────────────
+    _bFound := FALSE;
+    FOR _i := 0 TO UDINT_TO_INT(GVL_Area1.nRecipeCount) - 1 DO
+        IF GVL_Area1.arRecipeRecords[_i].sName = _sRecipe THEN
+            GVL_Area1.arRecipeRecords[_i].nCount := GVL_Area1.arRecipeRecords[_i].nCount + 1;
+            _bFound := TRUE;
+            EXIT;
+        END_IF
+    END_FOR
+    IF NOT _bFound AND GVL_Area1.nRecipeCount < 10 THEN
+        GVL_Area1.arRecipeRecords[GVL_Area1.nRecipeCount].sName  := _sRecipe;
+        GVL_Area1.arRecipeRecords[GVL_Area1.nRecipeCount].nCount := 1;
+        GVL_Area1.nRecipeCount := GVL_Area1.nRecipeCount + 1;
+    END_IF
+
+    // ── Per-operator total ────────────────────────────────────────────────
+    _bFound := FALSE;
+    FOR _i := 0 TO UDINT_TO_INT(GVL_Area1.nOperatorCount) - 1 DO
+        IF GVL_Area1.arOperatorRecords[_i].sName = _sOperator THEN
+            GVL_Area1.arOperatorRecords[_i].nCount := GVL_Area1.arOperatorRecords[_i].nCount + 1;
+            _bFound := TRUE;
+            EXIT;
+        END_IF
+    END_FOR
+    IF NOT _bFound AND GVL_Area1.nOperatorCount < 10 THEN
+        GVL_Area1.arOperatorRecords[GVL_Area1.nOperatorCount].sName  := _sOperator;
+        GVL_Area1.arOperatorRecords[GVL_Area1.nOperatorCount].nCount := 1;
+        GVL_Area1.nOperatorCount := GVL_Area1.nOperatorCount + 1;
+    END_IF
+END_IF
+]]></ST>
+    </Implementation>
+    <LineIds Name="FB_ProductionData_Area1">
+      <LineId Id="2" Count="0" />
+      <LineId Id="4" Count="41" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

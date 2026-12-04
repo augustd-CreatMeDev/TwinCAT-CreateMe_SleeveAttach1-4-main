@@ -1,0 +1,739 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_Motor" Id="{474841f1-f352-468d-9f7a-362c6eaf611e}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_Motor  —  Motor Controller Function Block
+================================================================================
+  Supports two motor types selected at runtime via eMotorType:
+
+  ON_OFF — Simple relay / contactor motor (pump, fan, conveyor, spindle).
+            bOut_Run energises the motor contactor.  No MC axis is used.
+            For ON_OFF type, pass any declared AXIS_REF variable for the Axis
+            VAR_IN_OUT (it will not be accessed).
+
+  SERVO  — Servo drive controlled via TwinCAT MC2.
+            REQUIRES: add "Tc2_MC2" to the PLC project library references.
+            Pass the configured AXIS_REF for the drive via the Axis parameter.
+            MC_Power, MC_MoveVelocity, MC_MoveRelative, MC_Halt and MC_Reset
+            are instantiated internally.  Position feedback and encoder
+            scaling are handled by the MC axis configuration.
+
+  MANUAL JOG (SERVO):
+    Hold bHMI_JogPos or bHMI_JogNeg to move continuously at rManualFeedrate.
+    Axis decelerates via MC_Halt when the button is released.
+    If direction reverses while running, the axis halts before reversing.
+
+  MANUAL STEP (SERVO):
+    Each rising edge on bHMI_StepPos / bHMI_StepNeg triggers one
+    MC_MoveRelative of ±rStepIncrement at rManualFeedrate.
+    A new step is only accepted after the previous one completes.
+
+  AUTO (SERVO):
+    rCmd_Velocity drives MC_MoveVelocity (signed: +ve = forward, -ve = reverse).
+    Setting rCmd_Velocity to 0.0 decelerates the axis to rest.
+
+  FAULT:
+    bFault_DriveError — Any MC function block reported an error.  The first
+                        error ID is captured in nDriveErrorId.
+                        bResetFault rising edge clears the latch and calls
+                        MC_Reset on the axis.
+
+  WIRING:
+    bOut_Run → Motor contactor / relay (ON_OFF type only)
+    Axis     → AXIS_REF of the configured servo drive (SERVO type)
+================================================================================
+*)
+FUNCTION_BLOCK FB_Motor
+VAR_IN_OUT
+    Axis                : AXIS_REF;             // MC2 axis reference.
+                                                // SERVO: connect to configured drive AXIS_REF.
+                                                // ON_OFF: connect a declared dummy AXIS_REF variable.
+END_VAR
+VAR_INPUT
+    // ----- Enable -------------------------------------------------------
+    bEnable             : BOOL;                 // Enable FB (FALSE = output off, axis unpowered)
+
+    // ----- Motor Type ---------------------------------------------------
+    eMotorType          : E_MotorType;          // ON_OFF = 0 | SERVO = 1
+
+    // ----- Operating Mode -----------------------------------------------
+    eOpMode             : E_MotorOpMode;        // AUTO = 0 | MANUAL = 1
+
+    // ----- Auto Commands (used when eOpMode = AUTO) ---------------------
+    bCmd_Run            : BOOL;                 // ON_OFF AUTO: energise motor output
+    rCmd_Velocity       : LREAL;               // SERVO AUTO: target velocity (signed, units/s)
+                                                //   +ve = positive direction, -ve = negative direction
+                                                //   Set to 0.0 to decelerate and stop
+
+    // ----- Servo Motion Parameters (SERVO type) -------------------------
+    rAcceleration       : LREAL := 1000.0;     // Acceleration ramp (units/s²)
+    rDeceleration       : LREAL := 1000.0;     // Deceleration ramp (units/s²)
+
+    // ----- Manual Mode Selection (used when eOpMode = MANUAL) ----------
+    eManualMode         : E_MotorManualMode;    // JOG = 0 (continuous) | STEP = 1 (incremental)
+    rManualFeedrate     : LREAL := 100.0;      // Manual jog / step velocity (units/s, always positive)
+    rStepIncrement      : LREAL := 1.0;        // STEP: distance per trigger (user units, always positive)
+
+    // ----- Manual HMI Commands -----------------------------------------
+    bHMI_Run            : BOOL;                 // ON_OFF MANUAL: energise motor
+    bHMI_JogPos         : BOOL;                 // SERVO MANUAL JOG: hold for positive direction
+    bHMI_JogNeg         : BOOL;                 // SERVO MANUAL JOG: hold for negative direction
+    bHMI_StepPos        : BOOL;                 // SERVO MANUAL STEP: rising edge = one step positive
+    bHMI_StepNeg        : BOOL;                 // SERVO MANUAL STEP: rising edge = one step negative
+    bHMI_MoveAbs        : BOOL;                 // SERVO MANUAL: rising edge triggers MC_MoveAbsolute to rHMI_TargetPos
+    rHMI_TargetPos      : LREAL;               // SERVO MANUAL: absolute target position for bHMI_MoveAbs
+
+    // ----- Fault Management --------------------------------------------
+    bBypassFault        : BOOL;                 // TRUE: operate despite active fault (commissioning)
+    bResetFault         : BOOL;                 // Rising edge: clear latched fault, execute MC_Reset
+
+    // ----- Timeout Setpoints -------------------------------------------
+    tTimeout_Run        : TIME := T#5S;         // Max time from run command to RUNNING state before fault
+
+    // ----- Mode Override ------------------------------------------------
+    bForceAuto          : BOOL;                 // TRUE: ignore eOpMode and treat as AUTO.
+                                                // Use this when a parent area or system is
+                                                // in AUTO mode to block HMI manual commands.
+
+    // ----- Stop Override ------------------------------------------------
+    bCmd_Stop           : BOOL;                 // TRUE: override all run commands and bring motor to
+                                                // rest (SERVO: MC_Halt; ON_OFF: de-energise relay).
+                                                // Use for area home command and E-stop conditions.
+
+    // ----- Rotary Axis Scaling (optional) --------------------------------
+    rUnitsPerRev        : LREAL := 0.0;         // Encoder units per full mechanical revolution.
+                                                // When non-zero:
+                                                //   rActualPosition is output as wrapped 0–360°.
+                                                //   rStepIncrement is interpreted as degrees and
+                                                //   converted to encoder units internally.
+                                                // Leave at 0.0 for linear axes (no conversion).
+
+    // ----- AUTO Step Command (SERVO type) --------------------------------
+    bCmd_Step           : BOOL;                 // Rising edge: trigger one MC_MoveRelative in AUTO.
+                                                // Pulse for one scan from the process SM.
+    rCmd_StepDistance   : LREAL;               // AUTO step distance (degrees if rUnitsPerRev > 0,
+                                                // else encoder units). Captured on bCmd_Step edge.
+
+    // ----- Buffered / Blended Motion (AUTO step / trace only) -----------
+    bTraceBuffered      : BOOL := FALSE;        // TRUE: consecutive bCmd_Step segments blend into each
+                                                // other (MC_BlendingPrevious) instead of decelerating to
+                                                // a full stop at every path point. Wire TRUE only from the
+                                                // AUTO path-trace loop (e.g. bCycleRunning) — leave FALSE
+                                                // for manual HMI jog/step, which always runs to a complete
+                                                // stop as before.
+
+    // ----- Real Homing (MC_Home) ----------------------------------------
+    bCmd_Home           : BOOL := FALSE;        // Level: rising edge triggers a real MC_Home on the
+                                                // NC/CNC axis (requires kenngr.homing_type =
+                                                // DRIVE_CONTROLLED — no physical home switch/cam).
+                                                // Sets the axis's actual position to rHomePosition and
+                                                // marks AXIS_REF.Status.Homed = TRUE.
+    rHomePosition       : LREAL := 0.0;        // Absolute position value to assign during MC_Home.
+
+    // ----- VFD Speed (ON_OFF type) ----------------------------------------
+    rCmd_Speed          : REAL;                 // ON_OFF AUTO: speed command (%)
+    rHMI_Speed          : REAL;                 // ON_OFF MANUAL: speed command (%)
+    rSpeedFeedback      : REAL;                 // Speed feedback from the VFD (%)
+
+    // ----- AUTO Absolute Move (SERVO type) --------------------------------
+    bCmd_MoveAbs        : BOOL;                 // Rising edge: AUTO MC_MoveAbsolute to rCmd_Position at rManualFeedrate
+    rCmd_Position       : LREAL;                // AUTO absolute target (user units); captured on the bCmd_MoveAbs edge
+
+    // ----- Homing Position Sync ----------------------------------------
+    bForceZeroPosition  : BOOL := FALSE;        // TRUE (level): override rActualPosition to 0° this scan.
+                                                // Assert during homing DONE_WAIT state so the soft-
+                                                // position tracker is zeroed after ForceCalibration(0).
+
+END_VAR
+
+
+VAR_OUTPUT
+    // ----- Physical Output (ON_OFF type) --------------------------------
+    bOut_Run            : BOOL;                 // Energise motor relay / contactor (ON_OFF type only)
+
+    // ----- Status -------------------------------------------------------
+    bMotorRunning       : BOOL;                 // TRUE while motor is moving (RUNNING or STEPPING state)
+    bAxisPowered        : BOOL;                 // SERVO: MC_Power.Status — drive DC bus energised
+    rActualPosition     : LREAL;                // SERVO: current axis position wrapped 0–360°
+    rCumulativeDegrees  : LREAL;                // SERVO: raw accumulated degrees (not wrapped — use for homing)
+    rActualVelocity     : LREAL;                // SERVO: current axis velocity (degrees/s)
+
+    // ----- Fault Status ------------------------------------------------
+    bFault              : BOOL;                 // Any fault latched
+    bFault_DriveError   : BOOL;                 // SERVO: MC axis or function block error
+    bFault_FailRun      : BOOL;                 // Motor did not reach RUNNING within tTimeout_Run
+    nDriveErrorId       : UDINT;                // SERVO: first MC error ID captured (0 = none)
+
+    // ----- VFD Speed (ON_OFF type) ----------------------------------------
+    rActualTorque       : LREAL;                // SERVO: actual torque from the drive (Axis.NcToPlc.ActTorque, drive units)
+    rOut_Speed          : REAL;                 // Speed command to the VFD (%); 0 while bOut_Run is FALSE
+    rActualSpeed        : REAL;                 // Speed feedback (%) — mirrors rSpeedFeedback
+
+    // ----- General Status ----------------------------------------------
+    bReady              : BOOL;                 // Enabled + powered (servo) + no unbyassed fault
+    eState              : E_MotorState;         // Current state machine state
+    bMoveActive         : BOOL;                 // TRUE whenever a step/trace move is queued/executing on
+                                                // either ping-pong instance (diagnostic only — DO NOT use
+                                                // this to decide when it's safe to submit the next buffered
+                                                // segment; it asserts the instant Execute is accepted, long
+                                                // before the axis has actually moved. Use bReadyForNextSegment.
+    bReadyForNextSegment : BOOL;                // TRUE only when bTraceBuffered=TRUE, the segment currently
+                                                // assigned is genuinely executing on the axis (Active — NOT
+                                                // just queued), and no look-ahead segment is already pending.
+                                                // The process SM must gate advancing to the next path point
+                                                // on THIS signal (both axes), never on bMoveActive/Busy.
+END_VAR
+
+VAR
+    _rtResetFault       : R_TRIG;               // Rising-edge: bResetFault
+    _rtStepPos          : R_TRIG;               // Rising-edge: bHMI_StepPos
+    _rtStepNeg          : R_TRIG;               // Rising-edge: bHMI_StepNeg
+    _tonTimeout_Run     : TON;                  // Fail-to-run watchdog
+
+    _bFaultLatch        : BOOL;                 // Internal latched fault flag
+    _bFault_DriveError  : BOOL;                 // Internal: MC drive error flag
+
+    _bIntCmdRun         : BOOL;                 // Resolved ON/OFF run command
+    _bIntJogPos         : BOOL;                 // Resolved: move in positive direction
+    _bIntJogNeg         : BOOL;                 // Resolved: move in negative direction
+    _rIntVelocity       : LREAL;               // Resolved velocity (always positive)
+    _rIntDistance       : LREAL;               // Step move signed distance (+ve or -ve)
+
+    _bPrevJogPos        : BOOL;                 // Previous scan: jog positive (direction-change detect)
+    _bPrevJogNeg        : BOOL;                 // Previous scan: jog negative (direction-change detect)
+
+    _bMcResetExec       : BOOL;                 // Drives MC_Reset.Execute (held until Done / Error)
+    _rPosDeg            : LREAL;               // Scratch: raw encoder pos converted to degrees
+    _rSoftPosDeg        : LREAL;               // Software-accumulated position (degrees) — valid even when NC does not track ActPos
+    _rtCmdStep          : R_TRIG;               // Rising-edge: bCmd_Step (AUTO step trigger)
+    _rtMoveAbs          : R_TRIG;               // Rising-edge: bHMI_MoveAbs (absolute position trigger)
+    _rtCmdHome          : R_TRIG;               // Rising-edge: bCmd_Home (real homing trigger)
+    _rtCmdMoveAbs       : R_TRIG;               // Rising-edge: bCmd_MoveAbs (AUTO absolute move)
+    _rAbsTarget         : LREAL;                // Target captured for MC_MoveAbsolute
+
+    // MC2 Function Block instances (active for SERVO type; idle for ON_OFF)
+    _mcPower            : MC_Power;             // Axis power / enable
+    _mcMoveVelocity     : MC_MoveVelocity;      // Continuous velocity move (jog / auto run)
+    _mcMoveRelative     : MC_MoveRelative;      // Incremental step move (ping-pong instance A)
+    _mcMoveRelativeB    : MC_MoveRelative;      // Incremental step move (ping-pong instance B) — used
+                                                // together with instance A to chain/blend consecutive
+                                                // AUTO trace segments (see bTraceBuffered) without the
+                                                // axis decelerating to zero between path points.
+    // Per-instance Execute latches and captured move parameters.
+    // Using latches instead of a level expression derived from _bAIsActive/toggle ensures
+    // the active instance's Execute NEVER drops FALSE mid-move (which would abort it).
+    // Only Done / Error / CommandAborted clears a latch.
+    _bExecA             : BOOL;                 // Execute latch — MC_MoveRelative instance A
+    _bExecB             : BOOL;                 // Execute latch — MC_MoveRelativeB instance B
+    _bAIsActive         : BOOL;                 // TRUE = A is the currently executing instance; FALSE = B
+    _rDistA             : LREAL;               // Distance captured for instance A on trigger
+    _rDistB             : LREAL;               // Distance captured for instance B on trigger
+    _rVeloA             : LREAL;               // Velocity captured for instance A on trigger
+    _rVeloB             : LREAL;               // Velocity captured for instance B on trigger
+    _mcHalt             : MC_Halt;              // Controlled deceleration to rest
+    _mcReset            : MC_Reset;             // Reset axis fault / error state
+    _mcMoveAbsolute     : MC_MoveAbsolute;      // Absolute position move (HMI manual command)
+    _mcHome             : MC_Home;              // Real homing — sets axis actual position (DRIVE_CONTROLLED)
+    _bStoppingFromJog   : BOOL;                 // TRUE when STOPPING was entered from jog (RUNNING), use high decel
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[   
+// ============================================================
+// 1.  Fault Reset — rising edge clears all latches and arms MC_Reset
+// ============================================================
+_rtResetFault(CLK := bResetFault);
+IF _rtResetFault.Q THEN
+    _bFaultLatch       := FALSE;
+    _bFault_DriveError := FALSE;
+    bFault_FailRun     := FALSE;
+    nDriveErrorId      := 0;
+    _bMcResetExec      := TRUE;     // Arm MC_Reset execute pulse
+END_IF
+
+// Release MC_Reset execute once the axis acknowledges it
+IF _mcReset.Done OR _mcReset.Error THEN
+    _bMcResetExec := FALSE;
+END_IF
+
+// ============================================================
+// 2.  Rising-Edge Detectors for Step Triggers
+// ============================================================
+_rtStepPos(CLK := bHMI_StepPos);
+_rtStepNeg(CLK := bHMI_StepNeg);
+_rtMoveAbs(CLK := bHMI_MoveAbs);
+_rtCmdStep(CLK := bCmd_Step);
+_rtCmdHome(CLK := bCmd_Home);
+_rtCmdMoveAbs(CLK := bCmd_MoveAbs);
+
+// ============================================================
+// 3.  Drive Error Check (SERVO type only)
+//     Any MC function block error latches bFault_DriveError.
+//     The first error ID is captured in nDriveErrorId.
+// ============================================================
+IF eMotorType = E_MotorType.SERVO THEN
+    IF _mcPower.Error OR _mcMoveVelocity.Error OR _mcMoveRelative.Error OR _mcMoveRelativeB.Error OR _mcHalt.Error THEN
+        _bFault_DriveError := TRUE;
+        _bFaultLatch       := TRUE;
+        IF nDriveErrorId = 0 THEN   // Capture first error ID only
+            IF _mcPower.Error         THEN nDriveErrorId := _mcPower.ErrorID;         END_IF
+            IF _mcMoveVelocity.Error  THEN nDriveErrorId := _mcMoveVelocity.ErrorID;  END_IF
+            IF _mcMoveRelative.Error  THEN nDriveErrorId := _mcMoveRelative.ErrorID;  END_IF
+            IF _mcMoveRelativeB.Error THEN nDriveErrorId := _mcMoveRelativeB.ErrorID; END_IF
+            IF _mcHalt.Error          THEN nDriveErrorId := _mcHalt.ErrorID;          END_IF
+        END_IF
+    END_IF
+END_IF
+
+// ============================================================
+// 4.  Resolve Active Command from Operating Mode
+//     bForceAuto overrides eOpMode: when TRUE the motor only responds to
+//     bCmd_Run / rCmd_Velocity regardless of what eOpMode is set to.
+//     bCmd_Stop clears all run commands regardless of mode.
+// ============================================================
+IF eOpMode = E_MotorOpMode.MANUAL AND NOT bForceAuto THEN
+    _bIntCmdRun  := bHMI_Run;
+    _bIntJogPos  := bHMI_JogPos AND NOT bHMI_JogNeg;   // Safety: one direction at a time
+    _bIntJogNeg  := bHMI_JogNeg AND NOT bHMI_JogPos;
+    _rIntVelocity := ABS(rManualFeedrate);
+ELSE
+    // AUTO mode (or bForceAuto = TRUE)
+    _bIntCmdRun  := bCmd_Run;
+    _bIntJogPos  := (rCmd_Velocity > 0.0);
+    _bIntJogNeg  := (rCmd_Velocity < 0.0);
+    // Step velocity always comes from rManualFeedrate; jog/run velocity from rCmd_Velocity
+    _rIntVelocity := SEL(_rtCmdStep.Q OR (eState = E_MotorState.STEPPING),
+                         ABS(rCmd_Velocity),
+                         ABS(rManualFeedrate));
+END_IF
+
+// bCmd_Stop overrides everything — de-energise motor and halt axis
+IF bCmd_Stop THEN
+    _bIntCmdRun := FALSE;
+    _bIntJogPos := FALSE;
+    _bIntJogNeg := FALSE;
+END_IF
+
+// Clamp velocity: MC_MoveVelocity requires Velocity > 0
+IF _rIntVelocity < 0.001 THEN _rIntVelocity := 0.001; END_IF
+
+// ============================================================
+// 5.  State Machine
+// ============================================================
+CASE eState OF
+
+    // ----------------------------------------------------------
+    E_MotorState.DISABLED:
+    // All outputs off, axis unpowered. Transition on enable.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF bEnable THEN
+            eState := E_MotorState.STANDBY;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.STANDBY:
+    // Enabled; axis powered (SERVO); awaiting motion command.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF NOT bEnable THEN
+            eState := E_MotorState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_MotorState.FAULT;
+        ELSE
+            CASE eMotorType OF
+                E_MotorType.ON_OFF:
+                    IF _bIntCmdRun THEN
+                        eState := E_MotorState.RUNNING;
+                    END_IF
+
+                E_MotorType.SERVO:
+                    IF _mcPower.Status THEN     // Axis must be powered before commanding motion
+                        // Step triggers take priority over jog (no separate eManualMode required)
+                        IF eOpMode = E_MotorOpMode.MANUAL AND _rtStepPos.Q THEN
+                            // Convert from degrees to encoder units when rUnitsPerRev is set
+                            _rIntDistance := SEL(rUnitsPerRev > 0.0,
+                                                 ABS(rStepIncrement),
+                                                 ABS(rStepIncrement) / 360.0 * rUnitsPerRev);
+                            _rSoftPosDeg  := _rSoftPosDeg + ABS(rStepIncrement);   // Track in degrees
+                            _bExecA := TRUE; _rDistA := _rIntDistance; _rVeloA := _rIntVelocity;
+                            _bExecB := FALSE; _bAIsActive := TRUE;
+                            eState  := E_MotorState.STEPPING;
+                        ELSIF eOpMode = E_MotorOpMode.MANUAL AND _rtStepNeg.Q THEN
+                            _rIntDistance := SEL(rUnitsPerRev > 0.0,
+                                                 -ABS(rStepIncrement),
+                                                 -ABS(rStepIncrement) / 360.0 * rUnitsPerRev);
+                            _rSoftPosDeg  := _rSoftPosDeg - ABS(rStepIncrement);   // Track in degrees
+                            _bExecA := TRUE; _rDistA := _rIntDistance; _rVeloA := _rIntVelocity;
+                            _bExecB := FALSE; _bAIsActive := TRUE;
+                            eState  := E_MotorState.STEPPING;
+                        ELSIF eOpMode = E_MotorOpMode.MANUAL AND _rtMoveAbs.Q THEN
+                            _rAbsTarget   := rHMI_TargetPos;
+                            eState        := E_MotorState.POSITIONING;
+                        ELSIF _rtCmdMoveAbs.Q THEN
+                            _rAbsTarget   := rCmd_Position;
+                            eState        := E_MotorState.POSITIONING;
+                        ELSIF _rtCmdHome.Q THEN
+                            // Real homing: set axis actual position to rHomePosition via MC_Home.
+                            // Requires kenngr.homing_type = DRIVE_CONTROLLED (no physical home switch).
+                            eState        := E_MotorState.HOMING;
+                        ELSIF _rtCmdStep.Q THEN
+                            // AUTO step command from process SM (bCmd_Step rising edge)
+                            _rIntDistance := SEL(rUnitsPerRev > 0.0,
+                                                 rCmd_StepDistance,
+                                                 rCmd_StepDistance / 360.0 * rUnitsPerRev);
+                            _rSoftPosDeg  := _rSoftPosDeg + rCmd_StepDistance;     // Track in degrees
+                            _bExecA := TRUE; _rDistA := _rIntDistance; _rVeloA := _rIntVelocity;
+                            _bExecB := FALSE; _bAIsActive := TRUE;
+                            eState  := E_MotorState.STEPPING;
+                        ELSIF _bIntJogPos OR _bIntJogNeg THEN
+                            // JOG (manual) or continuous velocity (AUTO): enter running
+                            eState := E_MotorState.RUNNING;
+                        END_IF
+                    END_IF
+            END_CASE
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.RUNNING:
+    // ON_OFF: relay energised. SERVO: MC_MoveVelocity active.
+    // ----------------------------------------------------------
+        IF eMotorType = E_MotorType.ON_OFF THEN
+            bOut_Run := TRUE;
+            IF NOT bEnable THEN
+                eState := E_MotorState.DISABLED;
+            ELSIF _bFaultLatch AND NOT bBypassFault THEN
+                eState := E_MotorState.FAULT;
+            ELSIF NOT _bIntCmdRun THEN
+                eState := E_MotorState.STANDBY;
+            END_IF
+        ELSE
+            // SERVO
+            bOut_Run := FALSE;
+            IF NOT bEnable THEN
+                eState := E_MotorState.DISABLED;
+            ELSIF _bFaultLatch AND NOT bBypassFault THEN
+                eState := E_MotorState.FAULT;
+            ELSIF NOT _bIntJogPos AND NOT _bIntJogNeg THEN
+                // No direction commanded — decelerate to rest
+                _bStoppingFromJog := TRUE;
+                eState := E_MotorState.STOPPING;
+            ELSIF (_bPrevJogPos AND _bIntJogNeg) OR (_bPrevJogNeg AND _bIntJogPos) THEN
+                // Direction reversal detected — stop safely before reversing
+                _bStoppingFromJog := TRUE;
+                eState := E_MotorState.STOPPING;
+            END_IF
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.STEPPING:
+    // SERVO only: MC_MoveRelative ping-pong between instances A and B.
+    //
+    // Non-buffered (bTraceBuffered=FALSE): waits for the active instance to
+    // report Done before accepting the next trigger.  Identical to classic
+    // stop-at-each-point behaviour.
+    //
+    // Buffered (bTraceBuffered=TRUE): once the active instance is confirmed
+    // Active (NC is executing it, not merely queued), a new _rtCmdStep edge
+    // locks the NEXT segment into the idle instance with MC_BlendingPrevious.
+    // THE ACTIVE INSTANCE'S EXECUTE LATCH STAYS TRUE — it is never aborted.
+    // When Done fires the idle instance takes over and the axis never stops.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+
+        // ── Latch management: clear on any terminal MC state ────────────────
+        IF _mcMoveRelative.Done  OR _mcMoveRelative.Error  OR _mcMoveRelative.CommandAborted  THEN _bExecA := FALSE; END_IF
+        IF _mcMoveRelativeB.Done OR _mcMoveRelativeB.Error OR _mcMoveRelativeB.CommandAborted THEN _bExecB := FALSE; END_IF
+
+        // ── Transition: active instance finished → hand off or exit ─────────
+        IF _bAIsActive THEN
+            IF _mcMoveRelative.Done THEN
+                IF _bExecB THEN _bAIsActive := FALSE;          // B becomes current
+                ELSE            eState := E_MotorState.STANDBY;
+                END_IF
+            ELSIF _mcMoveRelative.CommandAborted THEN
+                _bExecB := FALSE;   // cancel any buffered lookahead
+                eState  := E_MotorState.STOPPING;
+            END_IF
+        ELSE
+            IF _mcMoveRelativeB.Done THEN
+                IF _bExecA THEN _bAIsActive := TRUE;           // A becomes current
+                ELSE            eState := E_MotorState.STANDBY;
+                END_IF
+            ELSIF _mcMoveRelativeB.CommandAborted THEN
+                _bExecA := FALSE;
+                eState  := E_MotorState.STOPPING;
+            END_IF
+        END_IF
+
+        // ── Safety overrides (always win) ───────────────────────────────────
+        IF NOT bEnable THEN
+            _bExecA := FALSE; _bExecB := FALSE;
+            eState := E_MotorState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            _bExecA := FALSE; _bExecB := FALSE;
+            eState := E_MotorState.FAULT;
+
+        // ── Buffered look-ahead: accept next segment onto the idle instance ──
+        // Only when the ACTIVE instance has truly started moving (Active=TRUE)
+        // and the idle instance's Execute slot is free (its latch is FALSE).
+        ELSIF bTraceBuffered AND _rtCmdStep.Q THEN
+            _rIntDistance := SEL(rUnitsPerRev > 0.0, rCmd_StepDistance, rCmd_StepDistance / 360.0 * rUnitsPerRev);
+            _rSoftPosDeg  := _rSoftPosDeg + rCmd_StepDistance;
+            IF _bAIsActive AND _mcMoveRelative.Active AND NOT _bExecB THEN
+                _bExecB := TRUE; _rDistB := _rIntDistance; _rVeloB := _rIntVelocity;
+            ELSIF NOT _bAIsActive AND _mcMoveRelativeB.Active AND NOT _bExecA THEN
+                _bExecA := TRUE; _rDistA := _rIntDistance; _rVeloA := _rIntVelocity;
+            END_IF
+            // If the idle slot is still full (Active not yet TRUE or both busy)
+            // this trigger is dropped — the process SM must only submit when
+            // bReadyForNextSegment is TRUE.
+        END_IF
+
+        // ── Ready-for-lookahead output ───────────────────────────────────────
+        bReadyForNextSegment :=
+            bTraceBuffered AND (
+            (_bAIsActive     AND _mcMoveRelative.Active  AND NOT _bExecB) OR
+            (NOT _bAIsActive AND _mcMoveRelativeB.Active AND NOT _bExecA));
+
+    // ----------------------------------------------------------
+    E_MotorState.STOPPING:
+    // SERVO only: MC_Halt decelerating axis to rest.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF NOT bEnable THEN
+            eState := E_MotorState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_MotorState.FAULT;
+        ELSIF _mcHalt.Done OR _mcHalt.CommandAborted THEN
+            // Done: axis reached rest normally.
+            // CommandAborted: another MC command (e.g. MC_MoveAbsolute from homing offset)
+            // took over — Halt will never complete; exit cleanly to STANDBY.
+            _bStoppingFromJog := FALSE;
+            eState := E_MotorState.STANDBY;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.POSITIONING:
+    // SERVO only: MC_MoveAbsolute in progress (HMI manual command).
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF NOT bEnable THEN
+            eState := E_MotorState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_MotorState.FAULT;
+        ELSIF bCmd_Stop THEN
+            eState := E_MotorState.STOPPING;
+        ELSIF _mcMoveAbsolute.Done THEN
+            eState := E_MotorState.STANDBY;
+        ELSIF _mcMoveAbsolute.Error THEN
+            nDriveErrorId      := _mcMoveAbsolute.ErrorID;
+            _bFault_DriveError := TRUE;
+            _bFaultLatch       := TRUE;
+            eState             := E_MotorState.FAULT;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.HOMING:
+    // SERVO only: MC_Home in progress. No physical home switch/cam is
+    // wired — kenngr.homing_type = DRIVE_CONTROLLED means MC_Home simply
+    // writes rHomePosition into the axis's actual position (no motion),
+    // then marks AXIS_REF.Status.Homed = TRUE.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF NOT bEnable THEN
+            eState := E_MotorState.DISABLED;
+        ELSIF _bFaultLatch AND NOT bBypassFault THEN
+            eState := E_MotorState.FAULT;
+        ELSIF _mcHome.Done THEN
+            eState := E_MotorState.STANDBY;
+        ELSIF _mcHome.Error THEN
+            nDriveErrorId      := _mcHome.ErrorID;
+            _bFault_DriveError := TRUE;
+            _bFaultLatch       := TRUE;
+            eState             := E_MotorState.FAULT;
+        END_IF
+
+    // ----------------------------------------------------------
+    E_MotorState.FAULT:
+    // All outputs off, axis unpowered. Stays until reset / bypass.
+    // ----------------------------------------------------------
+        bOut_Run := FALSE;
+        IF NOT bEnable THEN
+            eState := E_MotorState.DISABLED;
+        ELSIF NOT _bFaultLatch OR bBypassFault THEN
+            eState := E_MotorState.STANDBY;
+        END_IF
+
+    ELSE
+        // Unknown state — safe recovery
+        eState := E_MotorState.STANDBY;
+
+END_CASE
+
+// Track previous jog direction for direction-reversal detection next scan
+_bPrevJogPos := _bIntJogPos;
+_bPrevJogNeg := _bIntJogNeg;
+
+// ============================================================
+// 5b.  Fail-to-Run Watchdog
+//      Timer runs while a run command is active but the motor is still
+//      in STANDBY (commanded but not yet moving).
+//      If it expires, latch bFault_FailRun.
+// ============================================================
+_tonTimeout_Run(
+    IN := bEnable
+          AND (eMotorType = E_MotorType.SERVO)   // ON_OFF: bOut_Run IS the run status; no feedback to check
+          AND (_bIntCmdRun OR _bIntJogPos OR _bIntJogNeg)
+          AND (eState = E_MotorState.STANDBY),
+    PT := tTimeout_Run);
+
+IF _tonTimeout_Run.Q THEN
+    bFault_FailRun := TRUE;
+    _bFaultLatch   := TRUE;
+END_IF
+
+// ============================================================
+// 6.  MC2 Function Block Calls
+//     Called every scan so internal FB state stays fresh.
+//     Inputs are gated inactive for ON_OFF type (Enable/Execute = FALSE).
+// ============================================================
+
+// MC_Power: energise drive DC bus when enabled in SERVO mode and not faulted
+_mcPower(
+    Axis            := Axis,
+    Enable          := bEnable AND (eMotorType = E_MotorType.SERVO)
+                       AND (NOT _bFaultLatch OR bBypassFault),
+    Enable_Positive := TRUE,
+    Enable_Negative := TRUE);
+
+// MC_MoveVelocity: runs while in RUNNING state (SERVO only)
+//   Direction is derived from the resolved jog/velocity flags each scan.
+//   A new rising edge on Execute occurs each time RUNNING state is entered.
+_mcMoveVelocity(
+    Axis            := Axis,
+    Execute         := (eState = E_MotorState.RUNNING) AND (eMotorType = E_MotorType.SERVO),
+    Velocity        := _rIntVelocity,
+    Acceleration    := rAcceleration,
+    Deceleration    := rDeceleration,
+    Direction       := SEL(_bIntJogNeg,
+                           MC_Positive_Direction,
+                           MC_Negative_Direction));
+
+// MC_MoveRelative (instance A): active when _bExecA is TRUE.
+// Execute is a LATCH — stays TRUE from trigger until Done/Error/CommandAborted.
+// This prevents Execute from dropping FALSE mid-move, which would abort it.
+_mcMoveRelative(
+    Axis            := Axis,
+    Execute         := _bExecA AND (eMotorType = E_MotorType.SERVO),
+    Distance        := _rDistA,
+    Velocity        := MAX(0.001, _rVeloA),
+    Acceleration    := rAcceleration,
+    Deceleration    := rDeceleration,
+    BufferMode      := SEL(bTraceBuffered, MC_Aborting, MC_BlendingPrevious));
+
+// MC_MoveRelative (instance B): active when _bExecB is TRUE.
+// Used for buffered look-ahead during trace (bTraceBuffered=TRUE).
+// For non-buffered moves Execute stays FALSE and this instance is idle.
+_mcMoveRelativeB(
+    Axis            := Axis,
+    Execute         := _bExecB AND (eMotorType = E_MotorType.SERVO),
+    Distance        := _rDistB,
+    Velocity        := MAX(0.001, _rVeloB),
+    Acceleration    := rAcceleration,
+    Deceleration    := rDeceleration,
+    BufferMode      := SEL(bTraceBuffered, MC_Aborting, MC_BlendingPrevious));
+
+// MC_MoveAbsolute: runs while in POSITIONING state (SERVO only — HMI manual absolute move)
+_mcMoveAbsolute(
+    Axis         := Axis,
+    Execute      := (eState = E_MotorState.POSITIONING) AND (eMotorType = E_MotorType.SERVO),
+    Position     := _rAbsTarget,
+    Velocity     := MAX(0.001, ABS(rManualFeedrate)),
+    Acceleration := rAcceleration,
+    Deceleration := rDeceleration);
+
+// MC_Home: runs while in HOMING state (SERVO only — real PLC-triggered referencing).
+// DRIVE_CONTROLLED homing_type + no home switch/cam configured means this writes
+// rHomePosition directly into the axis's actual position with no physical search move.
+_mcHome(
+    Axis     := Axis,
+    Execute  := (eState = E_MotorState.HOMING) AND (eMotorType = E_MotorType.SERVO),
+    Position := rHomePosition);
+
+// MC_Halt: runs while in STOPPING state (SERVO only)
+// Jog stops use high decel to prevent visible drift; other stops use programmed rDeceleration.
+_mcHalt(
+    Axis            := Axis,
+    Execute         := (eState = E_MotorState.STOPPING) AND (eMotorType = E_MotorType.SERVO),
+    Deceleration    := SEL(_bStoppingFromJog, rDeceleration, MAX(5000.0, rDeceleration * 10.0)));
+
+// MC_Reset: triggered once by rising edge of bResetFault; released on Done/Error
+_mcReset(
+    Axis            := Axis,
+    Execute         := _bMcResetExec AND (eMotorType = E_MotorType.SERVO));
+
+// ============================================================
+// 7.  Output Status
+// ============================================================
+bMotorRunning     := (eState = E_MotorState.RUNNING) OR (eState = E_MotorState.STEPPING) OR (eState = E_MotorState.POSITIONING);
+bAxisPowered      := _mcPower.Status;
+bMoveActive       := _mcMoveRelative.Busy OR _mcMoveRelativeB.Busy;
+// Clear flags and latches outside STEPPING — prevents stale state from a
+// previous trace cycle triggering an unintended look-ahead next time.
+IF eState <> E_MotorState.STEPPING THEN
+    bReadyForNextSegment := FALSE;
+    _bExecA := FALSE;
+    _bExecB := FALSE;
+END_IF
+
+IF eMotorType = E_MotorType.SERVO THEN
+    IF rUnitsPerRev > 0.0 THEN
+        // Hybrid position tracking:
+        //   RUNNING  — velocity integration (works regardless of NC calibration)
+        //   STANDBY  — sync from NC ActPos only when axis is calibrated (ActPos > -1e9)
+        //              This picks up ForceCalibration results without corrupting step counts
+        //              when the axis has not yet been homed.
+        //   STEPPING / STOPPING — keep _rSoftPosDeg as pre-incremented by section 5 step trigger
+        IF eState = E_MotorState.RUNNING THEN
+            _rSoftPosDeg := _rSoftPosDeg + (Axis.NcToPlc.ActVelo / rUnitsPerRev * 360.0) * 0.010;
+        ELSIF eState = E_MotorState.STANDBY THEN
+            IF Axis.NcToPlc.ActPos > -1.0E9 THEN   // Only sync when NC position is valid / calibrated
+                _rPosDeg := Axis.NcToPlc.ActPos / rUnitsPerRev * 360.0;
+                _rPosDeg := _rPosDeg - (TRUNC(_rPosDeg / 360.0) * 360.0);
+                IF _rPosDeg < 0.0 THEN _rPosDeg := _rPosDeg + 360.0; END_IF
+                _rSoftPosDeg := _rPosDeg;
+            END_IF
+        END_IF
+        // Direct override: homing DONE_WAIT (state 5) confirms ForceCalibration(0) is active
+        IF bForceZeroPosition THEN _rSoftPosDeg := 0.0; END_IF
+        // Keep bounded to 0–360°
+        IF _rSoftPosDeg >= 360.0 THEN _rSoftPosDeg := _rSoftPosDeg - 360.0; END_IF
+        IF _rSoftPosDeg < 0.0   THEN _rSoftPosDeg := _rSoftPosDeg + 360.0; END_IF
+        rActualPosition    := _rSoftPosDeg;
+        rCumulativeDegrees := _rSoftPosDeg;
+        rActualVelocity    := Axis.NcToPlc.ActVelo / rUnitsPerRev * 360.0;
+    ELSE
+        rActualPosition    := Axis.NcToPlc.ActPos;
+        rCumulativeDegrees := Axis.NcToPlc.ActPos;
+        rActualVelocity    := Axis.NcToPlc.ActVelo;
+    END_IF
+ELSE
+    rActualPosition := 0.0;
+    rActualVelocity := 0.0;
+END_IF
+rActualTorque := SEL(eMotorType = E_MotorType.SERVO, 0.0, Axis.NcToPlc.ActTorque);
+// ON_OFF motor on a VFD: run relay plus a speed command (%)
+rOut_Speed   := SEL(bOut_Run, 0.0,
+                    LIMIT(0.0, SEL(eOpMode = E_MotorOpMode.MANUAL AND NOT bForceAuto, rCmd_Speed, rHMI_Speed), 100.0));
+rActualSpeed := rSpeedFeedback;
+bFault            := _bFaultLatch;
+bFault_DriveError := _bFault_DriveError;
+bReady            := bEnable
+                     AND (NOT _bFaultLatch OR bBypassFault)
+                     AND (eMotorType = E_MotorType.ON_OFF OR _mcPower.Status);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

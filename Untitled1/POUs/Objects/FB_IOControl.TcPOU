@@ -1,0 +1,41 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_IOControl" Id="{546dc388-71b5-4b7c-af4d-6f8943bdb0fe}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_IOControl
+VAR_INPUT
+    bStartPB : BOOL;
+    bStopPB : BOOL;
+    bResetPB : BOOL;
+END_VAR
+VAR_OUTPUT
+    bRunCmd : BOOL;
+    bReadyLamp : BOOL;
+END_VAR
+VAR
+    fbStartFilter : TON;
+    fbStopFilter : TON;
+    fbResetEdge : R_TRIG;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[fbStartFilter(IN := bStartPB, PT := T#50MS);
+fbStopFilter(IN := bStopPB, PT := T#50MS);
+fbResetEdge(CLK := bResetPB);
+
+IF fbResetEdge.Q THEN
+    bRunCmd := FALSE;
+ELSIF fbStopFilter.Q THEN
+    bRunCmd := FALSE;
+ELSIF fbStartFilter.Q THEN
+    bRunCmd := TRUE;
+END_IF;
+
+bReadyLamp := NOT bRunCmd;
+]]></ST>
+    </Implementation>
+    <LineIds Name="FB_IOControl">
+      <LineId Id="3" Count="12" />
+      <LineId Id="2" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

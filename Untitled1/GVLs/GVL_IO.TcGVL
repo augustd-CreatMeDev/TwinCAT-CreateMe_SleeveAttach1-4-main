@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_IO" Id="{b4f4df2c-f4fc-4cce-a216-1c0b9fce8b7b}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+
+    // =========================================================================
+    // SLEEVE ATTACH 1.4 — single area
+    // =========================================================================
+
+    // ── Remote IO terminal ──────────────────────────────────────────────────────
+    nA1_IO_State        AT %I* : WORD;  (* EtherCAT slave state word — lower nibble 0x8 = OP *)
+
+    // ── Safety / operator inputs ──────────────────────────────────────────────
+    bA1_EStop           AT %I* : BOOL;  (* E-Stop input (NC: FALSE = fault)    *)
+    bA1_2Hand_1         AT %I* : BOOL;  (* 2-hand start button 1               *)
+    bA1_2Hand_2         AT %I* : BOOL;  (* 2-hand start button 2               *)
+    bA1_FootPedal       AT %I* : BOOL;  (* Foot pedal trigger input            *)
+    bA1_SafetyDoor      AT %I* : BOOL;  (* Safety door closed input (TRUE = closed, FALSE = open) *)
+    bA1_AirSupply_Out   AT %Q* : BOOL;  (* Main air supply solenoid; removed by E-Stop *)
+
+    // ── Heater power ──────────────────────────────────────────────────────────
+    bA1_Htr_Power               AT %Q* : BOOL;  (* Heater power output — TRUE when area is safe (area enabled and E-Stop healthy) *)
+
+    // ── Mandril Heater ────────────────────────────────────────────────────────
+    bA1_HtrMandril_SSR          AT %Q* : BOOL;  (* Mandril heater SSR output                  *)
+    nA1_HtrMandril_Temp_Raw     AT %I* : INT;   (* 0-10 VDC analog in: 0..32767 = 0-500 °C      *)
+    rA1_HtrMandril_Temp                : REAL;  (* Scaled °C — computed in MAIN from raw PDO  *)
+
+    // ── Left Clamp Heater ─────────────────────────────────────────────────────
+    bA1_HtrLeftClamp_SSR        AT %Q* : BOOL;  (* Left clamp heater SSR output               *)
+    nA1_HtrLeftClamp_Temp_Raw   AT %I* : INT;   (* EL3314 raw PDO — 0.1 °C/digit              *)
+    rA1_HtrLeftClamp_Temp              : REAL;  (* Scaled °C — computed in MAIN from raw PDO  *)
+
+    // ── Right Clamp Heater ────────────────────────────────────────────────────
+    bA1_HtrRightClamp_SSR       AT %Q* : BOOL;  (* Right clamp heater SSR output              *)
+    nA1_HtrRightClamp_Temp_Raw  AT %I* : INT;   (* EL3314 raw PDO — 0.1 °C/digit              *)
+    rA1_HtrRightClamp_Temp             : REAL;  (* Scaled °C — computed in MAIN from raw PDO  *)
+
+    // ── Vacuum (VFD) ──────────────────────────────────────────────────────────
+    bA1_Vacuum_Out          AT %Q* : BOOL;  (* Vacuum VFD run output            *)
+    nA1_Vacuum_SpeedCmd_Raw AT %Q* : INT;   (* VFD speed command, analog out — 32767 = 100 %  *)
+    nA1_Vacuum_SpeedFb_Raw  AT %I* : INT;   (* VFD speed feedback, analog in — 32767 = 100 %  *)
+    rA1_Vacuum_SpeedFb             : REAL;  (* Scaled % — computed in MAIN from raw PDO       *)
+
+    // ── Mandril Spindle ───────────────────────────────────────────────────────
+    bA1_Mandil_HomeIn       AT %I* : BOOL;  (* Mandril spindle home switch input *)
+    bA1_Mtr_Disable         AT %Q* : BOOL;  (* Motor disable output — HIGH when mandril spindle is disabled *)
+
+    // ── Shirt Disc ────────────────────────────────────────────────────────────
+    bA1_ShirtDisc_HomeIn    AT %I* : BOOL;  (* Shirt disc home switch input     *)
+
+    // ── Buzzer ────────────────────────────────────────────────────────────────
+    bA1_Buzzer              AT %Q* : BOOL;  (* Eject-phase buzzer output        *)
+
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>
