@@ -6,17 +6,8 @@
 *.bak
 *.tmp
 
-# TwinCAT generated / build output
-_Boot/
-_CompileInfo/
-_Libraries/
-*.compileinfo
-*.tpy
+# TwinCAT machine-specific
 *.tclrs
-LineIDs.dbg
-*.bootdata
-*.bootdata-old
-*.tizip
 
 # HMI (Node)
 node_modules/
