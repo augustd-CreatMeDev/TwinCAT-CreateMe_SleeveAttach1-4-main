@@ -55,6 +55,7 @@ export const CLAMP_TABLE_FIELDS = ['sSize', 'rRightApproach', 'rLeftApproach'] a
 export const CLAMP_SETTINGS = [
   'rRapidSpeed', 'rSlowSpeed', 'rMaxTravel',
   'rTorquePerPressure', 'rManualApproachMm', 'rPosTolerance',
+  'rHomeSpeed', 'rHomeTorque', 'rHomeOffset_Right', 'rHomeOffset_Left',
 ] as const;
 
 export const CLAMP_SERVOS = [
@@ -105,8 +106,8 @@ export const AREA_MOTORS: Record<string, MotorDef[]> = {
   Area1: [
     { id: 'A1_MtrMandrilSpindle', label: 'Mandril Spindle', symBase: 'GVL_Area1.fbMtr_MandrilSpindle' },
     { id: 'A1_MtrShirtDisc',      label: 'Shirt Disc',      symBase: 'GVL_Area1.fbMtr_ShirtDisc'      },
-    { id: 'A1_MtrRightClamp',     label: 'Right Clamp',     symBase: 'GVL_Area1.fbMtr_RightClamp'     },
     { id: 'A1_MtrLeftClamp',      label: 'Left Clamp',      symBase: 'GVL_Area1.fbMtr_LeftClamp'      },
+    { id: 'A1_MtrRightClamp',     label: 'Right Clamp',     symBase: 'GVL_Area1.fbMtr_RightClamp'     },
     { id: 'A1_MtrVacuum',         label: 'Vacuum Motor',    symBase: 'GVL_Area1.fbMtr_Vacuum'         },
   ],
 };
@@ -115,9 +116,10 @@ export const MOTOR_SYMBOLS = [
   'bEnable', 'eOpMode', 'eMotorType', 'eState',
   'bFault', 'bFault_FailRun', 'bFault_DriveError', 'nDriveErrorId',
   'bAxisPowered', 'rUnitsPerRev',
-  'rActualPosition', 'rActualVelocity', 'rStepIncrement', 'rManualFeedrate',
+  'rActualPosition', 'rActualVelocity', 'rActualTorque', 'rStepIncrement', 'rManualFeedrate',
   'bHMI_Run', 'bHMI_JogPos', 'bHMI_JogNeg', 'bHMI_StepPos', 'bHMI_StepNeg',
   'rOut_Speed', 'rActualSpeed', 'rHMI_Speed',   // ON_OFF motors on a VFD: speed command / feedback / manual command (%)
+  'rOut_FreqHz', 'rActualFreqHz',               // VFD: frequency command / feedback (Hz, 0-rVfdMaxHz)
 ] as const;
 
 // ── Remote IO terminal health (EtherCAT slave state word) ─────────────────────
@@ -137,6 +139,8 @@ export const AREAS: AreaDef[] = [
 export const AREA_STATUS_SYMBOLS = [
   'bAreaAutoMode', 'bAreaManualMode', 'bAreaEnable',
   'bAreaReady', 'bAreaFault', 'bAreaHomed', 'bIsHoming',
+  'bRightClampHomed', 'bRightClampHomeFault', 'nRightClampHomeState',
+  'bLeftClampHomed', 'bLeftClampHomeFault', 'nLeftClampHomeState',
   'bSafetyDoorOpen',
   'bCycleRunning', 'bCycleComplete', 'bCycleAborted', 'bCmdAbortProcess',
   'nCurrentStep',

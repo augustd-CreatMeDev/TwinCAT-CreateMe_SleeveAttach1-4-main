@@ -25,6 +25,8 @@ VAR
     bMtrForceAuto         : BOOL;               // Motors are driven by the SM / homing, not by the HMI
     fbHomeSpindle         : FB_AxisHome;        // Mandril spindle cam homing
     fbHomeShirtDisc       : FB_AxisHome;        // Shirt disc cam homing
+    fbHomeClampRight      : FB_ClampHome;       // Right clamp home-to-torque homing
+    fbHomeClampLeft       : FB_ClampHome;       // Left clamp home-to-torque homing
     _rSpindleSpeedUps     : LREAL;              // Recipe spindle speed in encoder units/s
     _rShirtDiscSpeedUps   : LREAL;              // Recipe shirt disc speed in encoder units/s
     _bClampCmd            : BOOL;               // Clamp command (process or HMI)
@@ -125,6 +127,43 @@ fbHomeShirtDisc(
 GVL_Area1.bShirtDiscHomed     := fbHomeShirtDisc.bHomed;
 GVL_Area1.bShirtDiscHomeFault := fbHomeShirtDisc.bFault;
 
+// ============================================================================
+// CLAMP HOMING (home-to-torque) — Right and Left Clamp servos
+// Jogs each clamp (sign of rHomeSpeed, + by default) into its hard stop,
+// zeroes the axis there (MC_SetPosition = 0 at the torque stop) and jogs
+// rHomeOffset mm back off the stop to park (at -offset for a + approach).
+// Called BEFORE the clamp sequencers / motors (reads last scan's motor status).
+// ============================================================================
+fbHomeClampRight(
+    Axis          := GVL_Area1.AxisRef_RightClamp,
+    bCmdHome      := GVL_Area1.fbHomeArea1.bCmdRightClampHome,
+    rHomeSpeed    := GVL_Clamp.rHomeSpeed,
+    rHomeTorque   := GVL_Clamp.rHomeTorque,
+    rHomeOffset   := GVL_Clamp.rHomeOffset_Right,
+    rMaxTravel    := GVL_Clamp.rMaxTravel,
+    rActualPos    := GVL_Area1.fbMtr_RightClamp.rActualPosition,
+    rActualTorque := GVL_Area1.fbMtr_RightClamp.rActualTorque,
+    eMotorState   := GVL_Area1.fbMtr_RightClamp.eState,
+    bMotorFault   := GVL_Area1.fbMtr_RightClamp.bFault);
+GVL_Area1.bRightClampHomed     := fbHomeClampRight.bHomed;
+GVL_Area1.bRightClampHomeFault := fbHomeClampRight.bFault;
+GVL_Area1.nRightClampHomeState := fbHomeClampRight.nState;
+
+fbHomeClampLeft(
+    Axis          := GVL_Area1.AxisRef_LeftClamp,
+    bCmdHome      := GVL_Area1.fbHomeArea1.bCmdLeftClampHome,
+    rHomeSpeed    := GVL_Clamp.rHomeSpeed,
+    rHomeTorque   := GVL_Clamp.rHomeTorque,
+    rHomeOffset   := GVL_Clamp.rHomeOffset_Left,
+    rMaxTravel    := GVL_Clamp.rMaxTravel,
+    rActualPos    := GVL_Area1.fbMtr_LeftClamp.rActualPosition,
+    rActualTorque := GVL_Area1.fbMtr_LeftClamp.rActualTorque,
+    eMotorState   := GVL_Area1.fbMtr_LeftClamp.eState,
+    bMotorFault   := GVL_Area1.fbMtr_LeftClamp.bFault);
+GVL_Area1.bLeftClampHomed     := fbHomeClampLeft.bHomed;
+GVL_Area1.bLeftClampHomeFault := fbHomeClampLeft.bFault;
+GVL_Area1.nLeftClampHomeState := fbHomeClampLeft.nState;
+
 // During homing the HMI jog buttons must not interfere with the SM / homing velocity
 IF bIsHoming THEN
     GVL_Area1.bMtr_MandrilSpindle_HMI_JogPos := FALSE;
@@ -210,8 +249,10 @@ END_IF
 IF GVL_Area1.fbClamp_Right.bAtHome AND GVL_Area1.fbClamp_Left.bAtHome THEN
     GVL_Area1.bClamp_HMI_Return := FALSE;
 END_IF
-_bClampCmd    := GVL_Area1.bSM_Clamp OR GVL_Area1.bClamp_HMI_Clamp;
-_bClampReturn := bMtrForceAuto OR GVL_Area1.bClamp_HMI_Return;   // AUTO / homing: idle clamps always sit at 0 mm
+_bClampCmd    := (GVL_Area1.bSM_Clamp OR GVL_Area1.bClamp_HMI_Clamp) AND GVL_Area1.bAreaHomed;
+// AUTO / homing: idle clamps sit at 0 mm — but NEVER before the area has been
+// homed, so an unreferenced axis cannot traverse on config activation / power-up.
+_bClampReturn := (bMtrForceAuto OR GVL_Area1.bClamp_HMI_Return) AND GVL_Area1.bAreaHomed;
 _rTorqueSP    := GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Clamp.rTorquePerPressure;
 _rRightApproach := SEL(GVL_Area1.bCycleRunning, GVL_Clamp.rManualApproachMm, GVL_Area1.rSM_RightApproach);
 _rLeftApproach  := SEL(GVL_Area1.bCycleRunning, GVL_Clamp.rManualApproachMm, GVL_Area1.rSM_LeftApproach);
@@ -220,7 +261,7 @@ GVL_Area1.fbClamp_Right(
     bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
     bCmd_Clamp      := _bClampCmd,
     bCmd_Return     := _bClampReturn,
-    bStop           := GVL_Area1.fbHomeArea1.bStopMotors,
+    bStop           := GVL_Area1.fbHomeArea1.bStopMotors OR bIsHoming OR fbHomeClampRight.bBusy,
     bResetFault     := bResetFaults,
     rApproachPos    := _rRightApproach,
     rRapidSpeed     := GVL_Clamp.rRapidSpeed,
@@ -237,7 +278,7 @@ GVL_Area1.fbClamp_Left(
     bEnable         := bSafe AND GVL_Area1.bMtr_LeftClamp_Enable,
     bCmd_Clamp      := _bClampCmd,
     bCmd_Return     := _bClampReturn,
-    bStop           := GVL_Area1.fbHomeArea1.bStopMotors,
+    bStop           := GVL_Area1.fbHomeArea1.bStopMotors OR bIsHoming OR fbHomeClampLeft.bBusy,
     bResetFault     := bResetFaults,
     rApproachPos    := _rLeftApproach,
     rRapidSpeed     := GVL_Clamp.rRapidSpeed,
@@ -256,11 +297,18 @@ GVL_Area1.fbMtr_RightClamp(
     bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
     eMotorType      := E_MotorType.SERVO,
     eOpMode         := GVL_Area1.eMtr_RightClamp_OpMode,
-    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Right.bActive,
-    rCmd_Velocity   := GVL_Area1.fbClamp_Right.rCmd_Velocity,
-    bCmd_MoveAbs    := GVL_Area1.fbClamp_Right.bCmd_MoveAbs,
-    rCmd_Position   := GVL_Area1.fbClamp_Right.rCmd_Position,
-    rManualFeedrate := SEL(GVL_Area1.fbClamp_Right.bActive, GVL_Area1.rMtr_RightClamp_Feedrate, GVL_Area1.fbClamp_Right.rFeedrate),
+    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Right.bActive OR fbHomeClampRight.bBusy,
+    // Torque homing owns the motor commands while fbHomeClampRight.bBusy
+    rCmd_Velocity   := SEL(fbHomeClampRight.bBusy,
+                           GVL_Area1.fbClamp_Right.rCmd_Velocity,
+                           fbHomeClampRight.rCmd_Velocity),
+    bCmd_MoveAbs    := GVL_Area1.fbClamp_Right.bCmd_MoveAbs OR fbHomeClampRight.bCmd_MoveAbs,
+    rCmd_Position   := SEL(fbHomeClampRight.bBusy,
+                           GVL_Area1.fbClamp_Right.rCmd_Position,
+                           fbHomeClampRight.rCmd_Position),
+    rManualFeedrate := SEL(fbHomeClampRight.bBusy,
+                           SEL(GVL_Area1.fbClamp_Right.bActive, GVL_Area1.rMtr_RightClamp_Feedrate, GVL_Area1.fbClamp_Right.rFeedrate),
+                           fbHomeClampRight.rFeedrate),
     bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
     rStepIncrement  := GVL_Area1.rMtr_RightClamp_StepDeg,
     bHMI_JogPos     := GVL_Area1.bMtr_RightClamp_HMI_JogPos,
@@ -277,11 +325,18 @@ GVL_Area1.fbMtr_LeftClamp(
     bEnable         := bSafe AND GVL_Area1.bMtr_LeftClamp_Enable,
     eMotorType      := E_MotorType.SERVO,
     eOpMode         := GVL_Area1.eMtr_LeftClamp_OpMode,
-    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Left.bActive,
-    rCmd_Velocity   := GVL_Area1.fbClamp_Left.rCmd_Velocity,
-    bCmd_MoveAbs    := GVL_Area1.fbClamp_Left.bCmd_MoveAbs,
-    rCmd_Position   := GVL_Area1.fbClamp_Left.rCmd_Position,
-    rManualFeedrate := SEL(GVL_Area1.fbClamp_Left.bActive, GVL_Area1.rMtr_LeftClamp_Feedrate, GVL_Area1.fbClamp_Left.rFeedrate),
+    bForceAuto      := bMtrForceAuto OR GVL_Area1.fbClamp_Left.bActive OR fbHomeClampLeft.bBusy,
+    // Torque homing owns the motor commands while fbHomeClampLeft.bBusy
+    rCmd_Velocity   := SEL(fbHomeClampLeft.bBusy,
+                           GVL_Area1.fbClamp_Left.rCmd_Velocity,
+                           fbHomeClampLeft.rCmd_Velocity),
+    bCmd_MoveAbs    := GVL_Area1.fbClamp_Left.bCmd_MoveAbs OR fbHomeClampLeft.bCmd_MoveAbs,
+    rCmd_Position   := SEL(fbHomeClampLeft.bBusy,
+                           GVL_Area1.fbClamp_Left.rCmd_Position,
+                           fbHomeClampLeft.rCmd_Position),
+    rManualFeedrate := SEL(fbHomeClampLeft.bBusy,
+                           SEL(GVL_Area1.fbClamp_Left.bActive, GVL_Area1.rMtr_LeftClamp_Feedrate, GVL_Area1.fbClamp_Left.rFeedrate),
+                           fbHomeClampLeft.rFeedrate),
     bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
     rStepIncrement  := GVL_Area1.rMtr_LeftClamp_StepDeg,
     bHMI_JogPos     := GVL_Area1.bMtr_LeftClamp_HMI_JogPos,
@@ -328,10 +383,13 @@ GVL_Area1.fbMtr_Vacuum(
                            GVL_Recipe.stEditRecipe_A1.rVacuumAutoPct),
     rHMI_Speed      := GVL_Area1.rMtr_Vacuum_HMI_Speed,
     rSpeedFeedback  := GVL_IO.rA1_Vacuum_SpeedFb,
+    rVfdMaxHz       := GVL_IO.rA1_Vacuum_MaxHz,
     bHMI_Run        := GVL_Area1.bMtr_Vacuum_HMI_Run,
     bResetFault     := bResetFaults);
 GVL_IO.bA1_Vacuum_Out := GVL_Area1.fbMtr_Vacuum.bOut_Run;
+// 0-10 VDC analog speed command: 100 % = 32767 counts = 10 V = rA1_Vacuum_MaxHz (60 Hz)
 GVL_IO.nA1_Vacuum_SpeedCmd_Raw := REAL_TO_INT(GVL_Area1.fbMtr_Vacuum.rOut_Speed * 327.67);
+GVL_IO.rA1_Vacuum_FreqCmd      := GVL_Area1.fbMtr_Vacuum.rOut_FreqHz;
 // Clear HMI run bit when vacuum is forced to AUTO or disabled — prevents button staying latched
 IF GVL_Area1.fbMtr_Vacuum.eState = E_MotorState.DISABLED
    OR bForceAuto OR bIsHoming OR bCycleRunning THEN

@@ -26,6 +26,12 @@ export interface AreaData {
   bAreaFault?:            boolean;
   bAreaHomed?:            boolean;
   bIsHoming?:             boolean;
+  bRightClampHomed?:      boolean;
+  bRightClampHomeFault?:  boolean;
+  nRightClampHomeState?:  number;   // FB_ClampHome state: 0 idle, 10 approach, 20 stop, 30 calibrate, 35 verify, 40 offset, 50 done, 90 fault
+  bLeftClampHomed?:       boolean;
+  bLeftClampHomeFault?:   boolean;
+  nLeftClampHomeState?:   number;
   bSafetyDoorOpen?:       boolean;
   bCycleRunning?:         boolean;   // TRUE while a production cycle is active
   bCycleComplete?:   boolean;   // TRUE after a cycle completes
@@ -61,6 +67,8 @@ export interface MotorData {
   rOut_Speed?:       number;   // ON_OFF on a VFD: speed command (%)
   rActualSpeed?:     number;   // ON_OFF on a VFD: speed feedback (%)
   rHMI_Speed?:       number;   // ON_OFF on a VFD: manual speed command (%)
+  rOut_FreqHz?:      number;   // VFD: frequency command (Hz, 0-60)
+  rActualFreqHz?:    number;   // VFD: frequency feedback (Hz, 0-60)
   rManualFeedrate?:  number;   // SERVO: manual jog / step / move speed (units/s)
   bHMI_Run?:         boolean;
   bHMI_JogPos?:      boolean;
@@ -131,6 +139,10 @@ export interface ClampSettings {
   rTorquePerPressure?: number;   // drive torque units per pressure-setpoint unit
   rManualApproachMm?:  number;   // mm
   rPosTolerance?:      number;   // mm
+  rHomeSpeed?:         number;   // mm/s — torque-homing approach speed (sign = direction)
+  rHomeTorque?:        number;   // drive torque units — hard-stop detection threshold
+  rHomeOffset_Right?:  number;   // mm — right clamp back-off from its stop to zero
+  rHomeOffset_Left?:   number;   // mm — left clamp back-off from its stop to zero
 }
 
 export interface ClampData {

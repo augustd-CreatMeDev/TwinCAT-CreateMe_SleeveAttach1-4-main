@@ -20,6 +20,17 @@ VAR_GLOBAL PERSISTENT
     rTorquePerPressure  : REAL := 1.0;      // Drive torque units per pressure-setpoint unit (verify on the machine)
     rManualApproachMm   : REAL := 40.0;     // mm   — slow-down point used by the HMI CLAMP button
     rPosTolerance       : REAL := 0.5;      // mm   — "at position" band
+
+    // ================================================================
+    // CLAMP HOMING (home-to-torque against the hard stop)
+    // 0 mm = the torque stop itself (set by MC_SetPosition at contact).
+    // After zeroing, each clamp jogs its rHomeOffset back off the stop
+    // and parks there (at -offset for a + approach).
+    // ================================================================
+    rHomeSpeed          : REAL := 5.0;      // mm/s — approach speed; SIGN = approach direction (+ by default)
+    rHomeTorque         : REAL := 30.0;     // Drive torque units — hard-stop detection threshold (verify on the machine)
+    rHomeOffset_Right   : REAL := 10.0;     // mm   — RIGHT clamp jog-back after zeroing at its torque stop
+    rHomeOffset_Left    : REAL := 10.0;     // mm   — LEFT clamp jog-back after zeroing at its torque stop
 END_VAR
 ]]></Declaration>
   </GVL>

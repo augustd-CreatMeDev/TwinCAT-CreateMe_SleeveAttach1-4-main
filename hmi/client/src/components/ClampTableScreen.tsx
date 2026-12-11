@@ -23,6 +23,10 @@ const SETTING_FIELDS: [keyof ClampSettings, string, string][] = [
   ['rManualApproachMm',  'HMI CLAMP slow-down point',         'mm'],
   ['rPosTolerance',      'Position tolerance',                'mm'],
   ['rTorquePerPressure', 'Torque per pressure unit',          'torque / psi'],
+  ['rHomeSpeed',         'Homing approach speed (sign = direction)', 'mm/s'],
+  ['rHomeTorque',        'Homing hard-stop torque',           'torque'],
+  ['rHomeOffset_Left',   'Homing jog-back after zero — LEFT', 'mm'],
+  ['rHomeOffset_Right',  'Homing jog-back after zero — RIGHT', 'mm'],
 ];
 
 export function ClampTableScreen({ clamp, recipeSize, online, onBack, username, onLogout, role }: ClampTableScreenProps) {
@@ -34,14 +38,14 @@ export function ClampTableScreen({ clamp, recipeSize, online, onBack, username, 
   const setDraft = (k: string, v: string) => setDrafts(d => ({ ...d, [k]: v }));
   const clear = (k: string) => setDrafts(d => { const n = { ...d }; delete n[k]; return n; });
 
-  const commit = (k: string, path: string, isText: boolean) => {
+  const commit = (k: string, path: string, isText: boolean, allowNegative = false) => {
     const raw = drafts[k];
     if (raw === undefined) return;
     if (isText) {
       plcWrite(path, raw.trim());
     } else {
       const n = parseFloat(raw);
-      if (!isNaN(n) && n >= 0) plcWrite(path, n);
+      if (!isNaN(n) && (allowNegative || n >= 0)) plcWrite(path, n);
     }
     clear(k);
   };
@@ -103,13 +107,14 @@ export function ClampTableScreen({ clamp, recipeSize, online, onBack, username, 
           <div className="recipe-form">
             {SETTING_FIELDS.map(([field, label, unit]) => {
               const k = key('set', field);
+              const signed = field === 'rHomeSpeed';   // sign sets the homing approach direction
               return (
                 <div key={field} className="recipe-field">
                   <label className="recipe-field-label">{label} ({unit})</label>
-                  <input className="recipe-field-input" type="number" step="any" min="0"
+                  <input className="recipe-field-input" type="number" step="any" min={signed ? undefined : '0'}
                          value={draft(k, String(clamp.settings[field] ?? 0))} readOnly={!isEngineer}
                          onChange={e => setDraft(k, e.target.value)}
-                         onBlur={() => commit(k, `GVL_Clamp.${field}`, false)} />
+                         onBlur={() => commit(k, `GVL_Clamp.${field}`, false, signed)} />
                 </div>
               );
             })}

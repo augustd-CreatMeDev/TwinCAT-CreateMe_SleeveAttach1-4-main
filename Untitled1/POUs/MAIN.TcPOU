@@ -57,8 +57,9 @@ GVL_IO.rA1_HtrMandril_Temp      := LIMIT(0.0, INT_TO_REAL(GVL_IO.nA1_HtrMandril_
 GVL_IO.rA1_HtrLeftClamp_Temp    := INT_TO_REAL(GVL_IO.nA1_HtrLeftClamp_Temp_Raw)   * 0.1;
 GVL_IO.rA1_HtrRightClamp_Temp   := INT_TO_REAL(GVL_IO.nA1_HtrRightClamp_Temp_Raw)  * 0.1;
 
-// Vacuum VFD speed feedback: 32767 = 100 %
+// Vacuum VFD 0-10 VDC analogs: 0..32767 counts = 0-10 V = 0-rA1_Vacuum_MaxHz (60 Hz) = 0-100 %
 GVL_IO.rA1_Vacuum_SpeedFb       := INT_TO_REAL(GVL_IO.nA1_Vacuum_SpeedFb_Raw) / 327.67;
+GVL_IO.rA1_Vacuum_FreqFb        := INT_TO_REAL(GVL_IO.nA1_Vacuum_SpeedFb_Raw) * (GVL_IO.rA1_Vacuum_MaxHz / 32767.0);
 
 // ============================================================================
 // PROCESS AREA STATE MACHINE

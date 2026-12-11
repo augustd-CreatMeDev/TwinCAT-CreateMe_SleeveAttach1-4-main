@@ -90,7 +90,7 @@ export default function App() {
     case 'area1':
       return <AreaScreen title="SLEEVE ATTACH 1.4" gvl="GVL_Area1" areaId="Area1"
                heaterIds={['A1_HtrMandril','A1_HtrLeftClamp','A1_HtrRightClamp']}
-               motorIds={['A1_MtrMandrilSpindle','A1_MtrShirtDisc','A1_MtrRightClamp','A1_MtrLeftClamp','A1_MtrVacuum']}
+               motorIds={['A1_MtrMandrilSpindle','A1_MtrShirtDisc','A1_MtrLeftClamp','A1_MtrRightClamp','A1_MtrVacuum']}
                heaterData={heaters} motorData={motors}
                clamp={clamp} pressureSetpoint={recipeA1State.edit.rPressureSetpoint ?? 0}
                areaData={areas['Area1'] ?? {}} alarms={alarms}

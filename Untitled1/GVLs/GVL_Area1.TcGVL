@@ -150,6 +150,12 @@ VAR_GLOBAL
     bSpindleHomeFault   : BOOL;                 // PLC: cam homing failed — mandril spindle
     bShirtDiscHomed     : BOOL;                 // PLC: cam homing done — shirt disc at reference
     bShirtDiscHomeFault : BOOL;                 // PLC: cam homing failed — shirt disc
+    bRightClampHomed    : BOOL;                 // PLC: torque homing done — right clamp at working zero
+    bRightClampHomeFault : BOOL;                // PLC: torque homing failed — right clamp
+    bLeftClampHomed     : BOOL;                 // PLC: torque homing done — left clamp at working zero
+    bLeftClampHomeFault : BOOL;                 // PLC: torque homing failed — left clamp
+    nRightClampHomeState : INT;                 // PLC: fbHomeClampRight.nState (commissioning diagnostics)
+    nLeftClampHomeState  : INT;                 // PLC: fbHomeClampLeft.nState  (commissioning diagnostics)
     rSpindleHomeOffset  : LREAL := -40.0;       // Encoder units: distance from cam to working zero (post-home offset move)
     rSpindleHomeFeedrate : LREAL := 73.38;      // Homing approach speed (~10 RPM at 440.3 u/rev)
     rShirtDiscHomeOffset : LREAL := 0.0;        // Encoder units: distance from cam to working zero

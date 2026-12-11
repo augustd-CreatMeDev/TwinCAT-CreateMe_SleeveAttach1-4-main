@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_ClampHome" Id="{f1a2b3c4-d5e6-4a7b-8c9d-0e1f2a3b4c5d}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_ClampHome  —  Home-to-torque homing for one linear clamp servo
+================================================================================
+      Drives one FB_Motor (SERVO, linear, user units = mm) against its hard stop
+      and references the axis there.  The approach direction is the sign of
+      rHomeSpeed (positive by default).  The torque stop itself becomes 0 mm;
+      after zeroing, the clamp jogs rHomeOffset mm back off the stop and parks
+      there (at -rHomeOffset for a positive approach).
+  Place the call BEFORE the FB_Motor call in the same scan (like FB_ClampServo).
+
+  Sequence (runs while bCmdHome = TRUE):
+        1 APPROACH  : jog at rHomeSpeed (+ by default) until |torque| >= rHomeTorque
+                  (debounced 100 ms).  More than rMaxTravel of travel without
+                  hitting the stop => bFault.
+        2 STOP_WAIT : velocity released; wait for the motor to rest + settle.
+            3 CALIBRATE : MC_SetPosition — writes 0.0 into the axis position at the
+                          torque stop.  No motion; works regardless of the NC homing
+                          configuration.
+            4 VERIFY    : confirm rActualPosition really reads 0 before any motion.
+                          If the calibration did not take effect within 500 ms
+                          => bFault (prevents a move on a stale coordinate).
+            5 OFFSET    : pulse bCmd_MoveAbs — jog rHomeOffset mm back off the stop
+                          (to -rHomeOffset) and park there.
+        6 DONE_WAIT : bHomed = TRUE until bCmdHome is released.
+        7 FAULT_WAIT: bFault = TRUE until bCmdHome is released.
+
+  WIRING (FB_ObjectMapping_Area1):
+        Axis                      → same AXIS_REF as the matching FB_Motor
+    rCmd_Velocity             → FB_Motor.rCmd_Velocity   (while bBusy)
+    bCmd_MoveAbs / rCmd_Position → FB_Motor.bCmd_MoveAbs / rCmd_Position
+    rFeedrate                 → FB_Motor.rManualFeedrate (while bBusy)
+    bBusy                     → FB_ClampServo.bStop (hold the sequencer off)
+================================================================================
+*)
+FUNCTION_BLOCK FB_ClampHome
+    VAR_IN_OUT
+        Axis            : AXIS_REF;
+    END_VAR
+VAR_INPUT
+    bCmdHome        : BOOL;     // Level: run the torque-homing sequence
+        rHomeSpeed      : LREAL;    // mm/s: approach speed; the SIGN sets the approach direction (+ = toward the mandril)
+    rHomeTorque     : LREAL;    // Drive torque units: hard-stop detection threshold
+    rHomeOffset     : LREAL;    // mm: jog-back distance after zeroing at the stop; sign is ignored
+        rMaxTravel      : LREAL;    // mm: max travel while searching for the stop
+    rActualPos      : LREAL;    // FB_Motor.rActualPosition
+    rActualTorque   : LREAL;    // FB_Motor.rActualTorque
+    eMotorState     : E_MotorState;     // FB_Motor.eState
+    bMotorFault     : BOOL;     // FB_Motor.bFault
+END_VAR
+VAR_OUTPUT
+        rCmd_Velocity   : LREAL;    // Jog command while searching for the hard stop
+    bCmd_MoveAbs    : BOOL;     // One-scan pulse: back-off move
+    rCmd_Position   : LREAL;    // Park target (-rHomeOffset for a + approach)
+    rFeedrate       : LREAL;    // Back-off move speed
+    bBusy           : BOOL;     // Homing sequence is running
+    bHomed          : BOOL;     // TRUE once the working zero has been set
+    bFault          : BOOL;     // Over-travel, motor fault, or MC error during homing
+    nState          : INT;
+END_VAR
+    VAR
+        _mcSetPos       : MC_SetPosition;  // Zeroes the axis at the torque stop — no motion
+    _tonTorque      : TON;      // Debounce on the hard-stop torque threshold
+    _tonRetry       : TON;      // Re-issues a command the motor did not accept
+    _tonSettle      : TON;      // Mechanical settle delay at the stop before calibrating
+        _bSeen          : BOOL;     // Motor entered POSITIONING for the current command
+        _rStartPos      : LREAL;    // Position at the start of the approach (over-travel guard)
+        _rDir           : LREAL;    // Approach direction: +1.0 / -1.0 from the sign of rHomeSpeed
+    _bPulseMove     : BOOL;
+END_VAR
+VAR CONSTANT
+    ST_IDLE         : INT := 0;
+        ST_APPROACH     : INT := 10;
+    ST_STOP_WAIT    : INT := 20;
+        ST_CALIBRATE    : INT := 30;
+        ST_VERIFY       : INT := 35;
+    ST_OFFSET       : INT := 40;
+    ST_DONE_WAIT    : INT := 50;
+    ST_FAULT_WAIT   : INT := 90;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[_bPulseMove   := FALSE;
+rCmd_Velocity := 0.0;
+_rDir         := SEL(rHomeSpeed < 0.0, 1.0, -1.0);
+
+// A motor fault aborts a running sequence
+IF bMotorFault AND bBusy THEN
+    bFault := TRUE;
+    nState := ST_FAULT_WAIT;
+END_IF
+
+CASE nState OF
+
+    ST_IDLE:
+        bHomed := FALSE;
+        _bSeen := FALSE;
+        _tonTorque(IN := FALSE);
+        _tonRetry(IN := FALSE);
+        _tonSettle(IN := FALSE);
+        IF bCmdHome AND NOT bMotorFault AND eMotorState = E_MotorState.STANDBY THEN
+            bFault     := FALSE;
+            _rStartPos := rActualPos;
+            nState     := ST_APPROACH;
+        END_IF
+
+    ST_APPROACH:  // Jog toward the hard stop until the torque threshold is seen
+        rCmd_Velocity := _rDir * ABS(rHomeSpeed);
+        _tonTorque(IN := rHomeTorque > 0.0 AND ABS(rActualTorque) >= rHomeTorque, PT := T#100MS);
+        IF NOT bCmdHome THEN
+            rCmd_Velocity := 0.0;
+            nState := ST_IDLE;
+        ELSIF _tonTorque.Q THEN
+            rCmd_Velocity := 0.0;
+            nState := ST_STOP_WAIT;
+        ELSIF ABS(rActualPos - _rStartPos) > rMaxTravel THEN
+            rCmd_Velocity := 0.0;
+            bFault := TRUE;
+            nState := ST_FAULT_WAIT;
+        END_IF
+
+    ST_STOP_WAIT:  // Velocity released — let the axis rest and the mechanics settle
+        _tonTorque(IN := FALSE);
+        _tonSettle(IN := eMotorState = E_MotorState.STANDBY, PT := T#300MS);
+        IF NOT bCmdHome THEN
+            nState := ST_IDLE;
+        ELSIF _tonSettle.Q THEN
+            _tonSettle(IN := FALSE);
+            nState := ST_CALIBRATE;
+        END_IF
+
+    ST_CALIBRATE:  // MC_SetPosition: axis position at the torque stop := 0.0
+        IF NOT bCmdHome THEN
+            nState := ST_IDLE;
+        ELSIF _mcSetPos.Done THEN
+            _tonRetry(IN := FALSE);
+            nState := ST_VERIFY;
+        ELSIF _mcSetPos.Error THEN
+            bFault := TRUE;
+            nState := ST_FAULT_WAIT;
+        END_IF
+
+    ST_VERIFY:  // The position must actually read 0 before any motion
+        _tonRetry(IN := TRUE, PT := T#500MS);
+        IF NOT bCmdHome THEN
+            _tonRetry(IN := FALSE);
+            nState := ST_IDLE;
+        ELSIF ABS(rActualPos) <= 1.0 THEN
+            _tonRetry(IN := FALSE);
+            _bSeen := FALSE;
+            _bPulseMove := TRUE;
+            nState := ST_OFFSET;
+        ELSIF _tonRetry.Q THEN
+            // SetPosition reported Done but the position did not change —
+            // moving now would run on a stale coordinate. Abort instead.
+            _tonRetry(IN := FALSE);
+            bFault := TRUE;
+            nState := ST_FAULT_WAIT;
+        END_IF
+
+    ST_OFFSET:  // Jog rHomeOffset mm back off the stop and park there
+        IF eMotorState = E_MotorState.POSITIONING THEN
+            _bSeen := TRUE;
+        END_IF
+        _tonRetry(IN := NOT _bSeen, PT := T#1S);
+        IF NOT bCmdHome THEN
+            nState := ST_IDLE;
+        ELSIF _bSeen AND eMotorState = E_MotorState.STANDBY THEN
+            _bSeen := FALSE;
+            _tonRetry(IN := FALSE);
+            bHomed := TRUE;
+            nState := ST_DONE_WAIT;
+        ELSIF _tonRetry.Q THEN
+            _tonRetry(IN := FALSE);
+            _bPulseMove := TRUE;
+        END_IF
+
+    ST_DONE_WAIT:  // Hold bHomed until the caller has seen it and released bCmdHome
+        bHomed := TRUE;
+        IF NOT bCmdHome THEN
+            nState := ST_IDLE;
+        END_IF
+
+    ST_FAULT_WAIT:  // Hold bFault until the caller releases bCmdHome
+        IF NOT bCmdHome THEN
+            nState := ST_IDLE;
+        END_IF
+
+END_CASE
+
+// Execute rises on state entry and falls on state exit.
+// MC_SetPosition (absolute) writes 0.0 into the axis position with NO motion —
+// no homing configuration is required on the NC axis.
+_mcSetPos(
+    Axis     := Axis,
+    Execute  := (nState = ST_CALIBRATE),
+    Position := 0.0,
+    Mode     := FALSE);   // FALSE = absolute
+
+bCmd_MoveAbs  := _bPulseMove;
+rCmd_Position := -_rDir * ABS(rHomeOffset);   // Park position: back off the stop
+rFeedrate     := ABS(rHomeSpeed);
+bBusy         := (nState = ST_APPROACH) OR (nState = ST_STOP_WAIT)
+              OR (nState = ST_CALIBRATE) OR (nState = ST_VERIFY) OR (nState = ST_OFFSET);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

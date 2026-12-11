@@ -38,10 +38,14 @@ VAR_GLOBAL
     rA1_HtrRightClamp_Temp             : REAL;  (* Scaled °C — computed in MAIN from raw PDO  *)
 
     // ── Vacuum (VFD) ──────────────────────────────────────────────────────────
+    // Analog pair: 0-10 VDC = 0..32767 counts = 0-60 Hz (= 0-100 % speed)
     bA1_Vacuum_Out          AT %Q* : BOOL;  (* Vacuum VFD run output            *)
-    nA1_Vacuum_SpeedCmd_Raw AT %Q* : INT;   (* VFD speed command, analog out — 32767 = 100 %  *)
-    nA1_Vacuum_SpeedFb_Raw  AT %I* : INT;   (* VFD speed feedback, analog in — 32767 = 100 %  *)
-    rA1_Vacuum_SpeedFb             : REAL;  (* Scaled % — computed in MAIN from raw PDO       *)
+    nA1_Vacuum_SpeedCmd_Raw AT %Q* : INT;   (* VFD speed command, 0-10 VDC analog out — 32767 = 10 V = 60 Hz = 100 % *)
+    nA1_Vacuum_SpeedFb_Raw  AT %I* : INT;   (* VFD speed feedback, 0-10 VDC analog in — 32767 = 10 V = 60 Hz = 100 % *)
+    rA1_Vacuum_SpeedFb             : REAL;  (* Scaled %  — computed in MAIN from raw PDO      *)
+    rA1_Vacuum_FreqFb              : REAL;  (* Scaled Hz — computed in MAIN from raw PDO (0-60 Hz) *)
+    rA1_Vacuum_FreqCmd             : REAL;  (* Commanded Hz — mirrored from FB_Motor.rOut_FreqHz (0-60 Hz) *)
+    rA1_Vacuum_MaxHz               : REAL := 60.0;  (* VFD full-scale frequency: 10 VDC = rA1_Vacuum_MaxHz *)
 
     // ── Mandril Spindle ───────────────────────────────────────────────────────
     bA1_Mandil_HomeIn       AT %I* : BOOL;  (* Mandril spindle home switch input *)

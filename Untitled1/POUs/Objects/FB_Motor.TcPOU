@@ -135,6 +135,9 @@ VAR_INPUT
     rCmd_Speed          : REAL;                 // ON_OFF AUTO: speed command (%)
     rHMI_Speed          : REAL;                 // ON_OFF MANUAL: speed command (%)
     rSpeedFeedback      : REAL;                 // Speed feedback from the VFD (%)
+    rVfdMaxHz           : LREAL := 60.0;        // VFD full-scale frequency (Hz) — 100 % speed = rVfdMaxHz.
+                                                // Used to publish rOut_FreqHz / rActualFreqHz for a
+                                                // 0-10 VDC analog command / feedback pair scaled 0-rVfdMaxHz.
 
     // ----- AUTO Absolute Move (SERVO type) --------------------------------
     bCmd_MoveAbs        : BOOL;                 // Rising edge: AUTO MC_MoveAbsolute to rCmd_Position at rManualFeedrate
@@ -169,6 +172,8 @@ VAR_OUTPUT
     rActualTorque       : LREAL;                // SERVO: actual torque from the drive (Axis.NcToPlc.ActTorque, drive units)
     rOut_Speed          : REAL;                 // Speed command to the VFD (%); 0 while bOut_Run is FALSE
     rActualSpeed        : REAL;                 // Speed feedback (%) — mirrors rSpeedFeedback
+    rOut_FreqHz         : REAL;                 // VFD frequency command (Hz) — rOut_Speed scaled 0-rVfdMaxHz
+    rActualFreqHz       : REAL;                 // VFD frequency feedback (Hz) — rActualSpeed scaled 0-rVfdMaxHz
 
     // ----- General Status ----------------------------------------------
     bReady              : BOOL;                 // Enabled + powered (servo) + no unbyassed fault
@@ -728,6 +733,9 @@ rActualTorque := SEL(eMotorType = E_MotorType.SERVO, 0.0, Axis.NcToPlc.ActTorque
 rOut_Speed   := SEL(bOut_Run, 0.0,
                     LIMIT(0.0, SEL(eOpMode = E_MotorOpMode.MANUAL AND NOT bForceAuto, rCmd_Speed, rHMI_Speed), 100.0));
 rActualSpeed := rSpeedFeedback;
+// VFD frequency mirror: 0-100 % = 0-rVfdMaxHz (0-10 VDC analog pair)
+rOut_FreqHz   := rOut_Speed   * LREAL_TO_REAL(rVfdMaxHz) / 100.0;
+rActualFreqHz := rActualSpeed * LREAL_TO_REAL(rVfdMaxHz) / 100.0;
 bFault            := _bFaultLatch;
 bFault_DriveError := _bFault_DriveError;
 bReady            := bEnable

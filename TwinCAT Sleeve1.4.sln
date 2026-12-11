@@ -1,11 +1,11 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # TcXaeShell Solution File, Format Version 11.00
-VisualStudioVersion = 17.12.37328.8 d17.12
+VisualStudioVersion = 17.12.37328.8
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{B1E792BE-AA5F-4E3C-8C82-674BF9C0715B}") = "TwinCAT Sleeve1.4", "TwinCAT Sleeve1.4.tsproj", "{D53D5217-1D7A-4307-98DF-70A41191F577}"
 EndProject
-Project("{23D6B0B7-CBAA-4070-A2AF-F2FCE2506A3D}") = "TwinCAT Drive Manager 2 Project1", "..\TwinCAT Drive Manager 2 Project1\TwinCAT Drive Manager 2 Project1.tcdmproj", "{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}"
+Project("{23D6B0B7-CBAA-4070-A2AF-F2FCE2506A3D}") = "TwinCAT Drive Manager 2 Project2", "..\TwinCAT Drive Manager 2 Project2\TwinCAT Drive Manager 2 Project2.tcdmproj", "{3ED8B1CA-7334-4B55-A113-6376B6334A91}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -97,24 +97,24 @@ Global
 		{F80566EF-06B2-4A16-85EC-91795439C13F}.Release|TwinCAT RT (x64).Build.0 = Release|TwinCAT RT (x64)
 		{F80566EF-06B2-4A16-85EC-91795439C13F}.Release|TwinCAT RT (x86).ActiveCfg = Release|TwinCAT RT (x86)
 		{F80566EF-06B2-4A16-85EC-91795439C13F}.Release|TwinCAT RT (x86).Build.0 = Release|TwinCAT RT (x86)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT CE7 (ARMV7).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (ARMT2).ActiveCfg = Debug|TwinCAT OS (ARMT2)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (ARMV7-A).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (ARMV7-M).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (ARMV8-A).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (x64).ActiveCfg = Debug|TwinCAT OS (x64)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT OS (x64-E).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT RT (x64).ActiveCfg = Debug|TwinCAT RT (x64)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Debug|TwinCAT RT (x86).ActiveCfg = Debug|TwinCAT RT (x86)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT CE7 (ARMV7).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (ARMT2).ActiveCfg = Release|TwinCAT OS (ARMT2)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (ARMV7-A).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (ARMV7-M).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (ARMV8-A).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (x64).ActiveCfg = Release|TwinCAT OS (x64)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT OS (x64-E).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT RT (x64).ActiveCfg = Release|TwinCAT RT (x64)
-		{E674C710-DFC2-4B0C-B5E0-B49AB2900E01}.Release|TwinCAT RT (x86).ActiveCfg = Release|TwinCAT RT (x86)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT CE7 (ARMV7).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (ARMT2).ActiveCfg = Debug|TwinCAT OS (ARMT2)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (ARMV7-A).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (ARMV7-M).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (ARMV8-A).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (x64).ActiveCfg = Debug|TwinCAT OS (x64)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT OS (x64-E).ActiveCfg = Debug|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT RT (x64).ActiveCfg = Debug|TwinCAT RT (x64)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Debug|TwinCAT RT (x86).ActiveCfg = Debug|TwinCAT RT (x86)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT CE7 (ARMV7).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (ARMT2).ActiveCfg = Release|TwinCAT OS (ARMT2)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (ARMV7-A).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (ARMV7-M).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (ARMV8-A).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (x64).ActiveCfg = Release|TwinCAT OS (x64)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT OS (x64-E).ActiveCfg = Release|TwinCAT CE7 (ARMV7)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT RT (x64).ActiveCfg = Release|TwinCAT RT (x64)
+		{3ED8B1CA-7334-4B55-A113-6376B6334A91}.Release|TwinCAT RT (x86).ActiveCfg = Release|TwinCAT RT (x86)
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

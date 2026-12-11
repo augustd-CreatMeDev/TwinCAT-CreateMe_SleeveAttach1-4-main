@@ -14,8 +14,9 @@
     2. Home everything at once:
          Mandril Spindle  — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
          Shirt Disc       — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
-         Left / Right Clamp servos — retract to 0 mm (FB_ClampServo, automatic while
-                                      bIsHoming); the axes must already be valid.
+         Left / Right Clamp servos — home-to-torque (FB_ClampHome in
+                                      FB_ObjectMapping_Area1): jog into the
+                                      hard stop, reference the axis, back off to 0 mm.
     3. Done — latch bAreaHomed, return to IDLE.
 
   A fault on any axis, or no completion within 60 s, aborts the sequence and
@@ -28,6 +29,8 @@
     bStopMotors        → bCmd_Stop of the servo motors and bStop of the clamp sequencers
     bCmdSpindleHome    → fbHomeSpindle.bCmdHome
     bCmdShirtDiscHome  → fbHomeShirtDisc.bCmdHome
+    bCmdRightClampHome → fbHomeClampRight.bCmdHome
+    bCmdLeftClampHome  → fbHomeClampLeft.bCmdHome
     bIsHoming          → bForceAuto of motors (override to AUTO)
 ================================================================================
 *)
@@ -40,6 +43,8 @@ VAR_OUTPUT
     bStopMotors         : BOOL;     (* Route to bCmd_Stop of the servo motors        *)
     bCmdSpindleHome     : BOOL;     (* Route to fbHomeSpindle.bCmdHome               *)
     bCmdShirtDiscHome   : BOOL;     (* Route to fbHomeShirtDisc.bCmdHome             *)
+    bCmdRightClampHome  : BOOL;     (* Route to fbHomeClampRight.bCmdHome            *)
+    bCmdLeftClampHome   : BOOL;     (* Route to fbHomeClampLeft.bCmdHome             *)
 END_VAR
 VAR
     nState          : INT := 0;
@@ -99,10 +104,12 @@ END_IF
 CASE nState OF
 
     ST_IDLE:
-        bIsHoming         := FALSE;
-        bStopMotors       := FALSE;
-        bCmdSpindleHome   := FALSE;
-        bCmdShirtDiscHome := FALSE;
+        bIsHoming          := FALSE;
+        bStopMotors        := FALSE;
+        bCmdSpindleHome    := FALSE;
+        bCmdShirtDiscHome  := FALSE;
+        bCmdRightClampHome := FALSE;
+        bCmdLeftClampHome  := FALSE;
         (* Homed status is lost on E-Stop, area disable or an axis fault *)
         IF NOT GVL_IO.bA1_EStop OR NOT GVL_Area1.bAreaEnable OR _bAnyFault THEN
             _bHomed := FALSE;
@@ -118,22 +125,27 @@ CASE nState OF
         END_IF
 
     ST_HOME_AXES:
-        bStopMotors       := FALSE;
-        bCmdSpindleHome   := GVL_Area1.bMtr_MandrilSpindle_Enable;
-        bCmdShirtDiscHome := GVL_Area1.bMtr_ShirtDisc_Enable;
+        bStopMotors        := FALSE;
+        bCmdSpindleHome    := GVL_Area1.bMtr_MandrilSpindle_Enable;
+        bCmdShirtDiscHome  := GVL_Area1.bMtr_ShirtDisc_Enable;
+        bCmdRightClampHome := GVL_Area1.bMtr_RightClamp_Enable;
+        bCmdLeftClampHome  := GVL_Area1.bMtr_LeftClamp_Enable;
         _tonTimeout(IN := FALSE);
         nState := ST_WAIT_AXES;
 
     ST_WAIT_AXES:
         _tonTimeout(IN := TRUE, PT := T#60S);
-        _bClampsDone := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
-                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome);
+        _bClampsDone := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
+                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed);
 
-        IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault OR _tonTimeout.Q THEN
+        IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault
+           OR GVL_Area1.bRightClampHomeFault OR GVL_Area1.bLeftClampHomeFault OR _tonTimeout.Q THEN
             (* Fault or timeout — abort homing sequence *)
-            bCmdSpindleHome   := FALSE;
-            bCmdShirtDiscHome := FALSE;
-            bIsHoming         := FALSE;
+            bCmdSpindleHome    := FALSE;
+            bCmdShirtDiscHome  := FALSE;
+            bCmdRightClampHome := FALSE;
+            bCmdLeftClampHome  := FALSE;
+            bIsHoming          := FALSE;
             _tonTimeout(IN := FALSE);
             nState := ST_IDLE;
         ELSIF (GVL_Area1.bSpindleHomed   OR NOT GVL_Area1.bMtr_MandrilSpindle_Enable)
@@ -143,10 +155,12 @@ CASE nState OF
         END_IF
 
     ST_DONE:
-        bIsHoming         := FALSE;
-        bStopMotors       := FALSE;
-        bCmdSpindleHome   := FALSE;
-        bCmdShirtDiscHome := FALSE;
+        bIsHoming          := FALSE;
+        bStopMotors        := FALSE;
+        bCmdSpindleHome    := FALSE;
+        bCmdShirtDiscHome  := FALSE;
+        bCmdRightClampHome := FALSE;
+        bCmdLeftClampHome  := FALSE;
         _tonTimeout(IN := FALSE);
         _bHomed := TRUE;
         nState  := ST_IDLE;

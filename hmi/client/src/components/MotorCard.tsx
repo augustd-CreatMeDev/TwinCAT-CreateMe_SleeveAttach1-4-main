@@ -118,10 +118,10 @@ export const MotorCard = React.memo(function MotorCard({ label, data, symBase, a
       {!isServo && (
         <div className="motor-status-row">
           <div className="led-row">
-            <span>SPEED CMD {(data.rOut_Speed ?? 0).toFixed(0)}%</span>
+            <span>SPEED CMD {(data.rOut_Speed ?? 0).toFixed(0)}% ({(data.rOut_FreqHz ?? 0).toFixed(1)} Hz)</span>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-            FB {(data.rActualSpeed ?? 0).toFixed(0)}%
+            FB {(data.rActualSpeed ?? 0).toFixed(0)}% ({(data.rActualFreqHz ?? 0).toFixed(1)} Hz)
           </div>
         </div>
       )}

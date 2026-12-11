@@ -345,9 +345,11 @@ export const AreaScreen = React.memo(function AreaScreen({
               {areaData.bClampSizeMissing && (
                 <div className="fault-chip" style={{ marginBottom: '0.5rem' }}>RECIPE SIZE NOT IN CLAMP TABLE</div>
               )}
-              {([['A1_MtrRightClamp', 'RIGHT', clamp.right], ['A1_MtrLeftClamp', 'LEFT', clamp.left]] as const).map(([mid, name, seq]) => {
+              {([['A1_MtrLeftClamp', 'LEFT', clamp.left], ['A1_MtrRightClamp', 'RIGHT', clamp.right]] as const).map(([mid, name, seq]) => {
                 const m = motorData[mid] ?? {};
                 const st = seq.nState ?? 0;
+                const homeSt = name === 'LEFT' ? areaData.nLeftClampHomeState : areaData.nRightClampHomeState;
+                const homeFault = name === 'LEFT' ? areaData.bLeftClampHomeFault : areaData.bRightClampHomeFault;
                 const color = seq.bFault_OverTravel ? 'var(--red)' : seq.bAtPressure ? 'var(--green)' : seq.bBusy ? 'var(--orange)' : undefined;
                 return (
                   <div key={name} className="motor-status-row" style={{ marginBottom: '0.3rem' }}>
@@ -357,6 +359,8 @@ export const AreaScreen = React.memo(function AreaScreen({
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
                       {(m.rActualPosition ?? 0).toFixed(1)} mm &nbsp;|&nbsp; torque {(m.rActualTorque ?? 0).toFixed(1)}
+                      {homeFault ? <span style={{ color: 'var(--red)' }}> | HOME FAULT</span>
+                        : areaData.bIsHoming ? ` | home st ${homeSt ?? 0}` : ''}
                     </div>
                   </div>
                 );
