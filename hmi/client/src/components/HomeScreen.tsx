@@ -20,7 +20,6 @@ const AREA_PAGES = [
 
 const EXTRA_NAV = [
   { key: 'recipes',     label: 'Recipes'     },
-  { key: 'clamp',       label: 'Clamp Table' },
   { key: 'diagnostics', label: 'Diagnostics' },
   { key: 'production',  label: 'Production'  },
 ];

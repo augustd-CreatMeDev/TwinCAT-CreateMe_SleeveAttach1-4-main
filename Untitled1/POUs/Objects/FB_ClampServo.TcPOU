@@ -5,38 +5,67 @@
 ================================================================================
   FB_ClampServo  —  Clamp sequence for one linear clamp servo
 ================================================================================
-  Drives one FB_Motor (SERVO, linear, user units = mm).  Home = 0 mm; positive
-  = toward the mandril.  Place the call BEFORE the FB_Motor call in the same scan.
+  Drives one FB_Motor (SERVO, linear, user units = mm).
+  CONVENTION: 0 mm = the CLOSED end (referenced by FB_ClampHome: jog + into the
+  mandril / closed stop, torque trips, zero there). OPEN is negative: the standby
+  position is rUnclampPos (-120 mm) and the rapid-traverse approach point is
+  rApproachPos (-4 mm, the same for every size). Clamping moves POSITIVE toward 0. No target is ever
+  greater than 0 (approach / unclamp positions are clamped to <= 0 internally).
+  Place the call BEFORE the FB_Motor call in the same scan.
 
   Clamp  (bCmd_Clamp = TRUE):
-    1 RAPID  : MC_MoveAbsolute to rApproachPos at rRapidSpeed
-    2 SLOW   : jog toward the mandril at rSlowSpeed until |torque| >= rTorqueSP
-               (rMaxTravel over-run => bFault_OverTravel)
-    3 AT_PRESSURE : motor stopped, position held; bAtPressure = TRUE.
+    1 RAPID  : MC_MoveAbsolute to rApproachPos (negative, -4 mm) at rRapidSpeed
+    2 SLOW   : jog POSITIVE (toward 0) at rSlowSpeed until |torque| >= rTorqueSP
+               (travel beyond +rOverTravel past home => bFault_OverTravel)
+    3 AT_PRESSURE : HOLD by small proportional correction STEPS (not velocity).
+                    Against a part the torque is an integrator of commanded
+                    travel (~200 PSI/mm) with a short creep after every move,
+                    so a velocity hold limit-cycles.  Each step is
+                    rHoldGain * error / rHoldStiffness mm (+ = more pressure);
+                    nothing happens inside SP ± rHoldBand, and tHoldSettle is
+                    waited after every step.  bAtPressure = TRUE.
                     The caller times the dwell.
+  A clamp command is IGNORED while rApproachPos is not a valid approach point
+  (>= -rPosTolerance) — the clamp never drives to the closed end at rapid speed.
   Unclamp (bCmd_Clamp = FALSE, from any clamp state):
-    stop, then MC_MoveAbsolute back to 0 mm at rRapidSpeed.
-  bCmd_Return (level) also sends an idle clamp back to 0 mm if it is displaced.
+    stop, then MC_MoveAbsolute back to the RELEASE point at rRapidSpeed:
+      bReturnToApproach = FALSE → rUnclampPos (standby position, -120 mm)
+      bReturnToApproach = TRUE  → rApproachPos
+  bCmd_Return (level) also sends an idle, displaced clamp back to rUnclampPos.
+  Torque is only evaluated during the SLOW approach and the pressure hold —
+  the rapid traverse ignores it completely.
 
   WIRING (FB_ObjectMapping_Area1):
     bCmd_MoveAbs / rCmd_Position → FB_Motor.bCmd_MoveAbs / rCmd_Position
     rCmd_Velocity                → FB_Motor.rCmd_Velocity
     rFeedrate                    → FB_Motor.rManualFeedrate
     bActive                      → forces the motor to AUTO while a sequence runs
+    bReturnToApproach            → (not wired: every unclamp releases to rUnclampPos)
 ================================================================================
 *)
 FUNCTION_BLOCK FB_ClampServo
 VAR_INPUT
     bEnable         : BOOL;
     bCmd_Clamp      : BOOL;     // Level: TRUE = clamp, FALSE = unclamp
-    bCmd_Return     : BOOL;     // Level: return an idle, displaced clamp to 0 mm
+    bCmd_Return     : BOOL;     // Level: return an idle, displaced clamp to rUnclampPos
+    bReturnToApproach : BOOL;   // TRUE: unclamp releases to rApproachPos, not rUnclampPos
     bStop           : BOOL;     // TRUE: start no new motion (area homing stop)
     bResetFault     : BOOL;     // Rising edge: clear over-travel fault
-    rApproachPos    : LREAL;    // mm: end of the rapid move / start of the slow approach
+    rApproachPos    : LREAL;    // mm (<= 0): end of the rapid move / start of the slow approach
+    rUnclampPos     : LREAL := -120.0;  // mm (<= 0): unclamp / standby position
     rRapidSpeed     : LREAL;    // mm/s
     rSlowSpeed      : LREAL;    // mm/s
-    rTorqueSP       : LREAL;    // Drive torque units (pressure setpoint x scale)
-    rMaxTravel      : LREAL;    // mm: over-travel limit during the slow approach
+    rTorqueSP       : LREAL;    // Drive torque units = PSI (1:1)
+    rHoldBand       : LREAL := 2.0;     // PSI:  deadband around rTorqueSP — no correction inside SP ± band
+    tHoldSettle     : TIME := T#400MS;  // Pause after each correction so the torque creep can settle
+    rHoldStiffness  : LREAL := 200.0;   // PSI per mm of commanded travel against the part (measured ~200-230)
+    rHoldGain       : LREAL := 0.5;     // Fraction of the estimated correction applied per step (< 1 = no overshoot)
+    rHoldMaxStep    : LREAL := 0.2;     // mm: largest single correction step
+    rHoldMaxNet     : LREAL := 3.0;     // mm: max net commanded travel while holding (windup guard => bFault_OverTravel)
+    rHoldStepSpeed  : LREAL := 2.0;     // mm/s: speed of each correction step
+    rClampedBand    : LREAL := 3.0;     // PSI:  bClamped while |torque| is within rTorqueSP ± band
+    tClampedDebounce : TIME := T#200MS; // Torque must stay inside the band this long before bClamped asserts
+    rOverTravel     : LREAL;    // mm: travel allowed past home (0) before bFault_OverTravel
     rPosTolerance   : LREAL := 0.5;     // mm
     rActualPos      : LREAL;    // FB_Motor.rActualPosition
     rActualTorque   : LREAL;    // FB_Motor.rActualTorque
@@ -45,12 +74,16 @@ VAR_INPUT
 END_VAR
 VAR_OUTPUT
     bCmd_MoveAbs    : BOOL;     // One-scan pulse
+    bCmd_Step       : BOOL;     // One-scan pulse: pressure-hold correction step (→ FB_Motor.bCmd_Step)
+    rCmd_StepDistance : LREAL;  // mm, + = toward 0 / more pressure (→ FB_Motor.rCmd_StepDistance)
     rCmd_Position   : LREAL;
     rCmd_Velocity   : LREAL;
     rFeedrate       : LREAL;
     bActive         : BOOL;     // A sequence is running or clamp is commanded
-    bAtHome         : BOOL;     // At 0 mm and stopped
-    bAtPressure     : BOOL;     // Clamped at the torque setpoint
+    bAtHome         : BOOL;     // At rUnclampPos and stopped
+    bAtRelease      : BOOL;     // At the unclamp release point (home, or approach in-cycle) and stopped
+    bAtPressure     : BOOL;     // In the pressure-hold state (modulating)
+    bClamped        : BOOL;     // CLAMPED: holding and |torque| within rTorqueSP ± rClampedBand — used by the AUTO cycle
     bBusy           : BOOL;     // Moving (rapid, slow or return)
     bFault_OverTravel : BOOL;
     nState          : INT;
@@ -59,8 +92,17 @@ VAR
     _rtResetFault   : R_TRIG;
     _tonTorque      : TON;      // Debounce on the torque threshold
     _tonRetry       : TON;      // Re-issues a MoveAbs the motor did not accept
+    _tonSettle      : TON;      // Settle pause between pressure-hold correction steps
+    _tonClamped     : TON;      // Debounce for bClamped
+    _rTorqueErr     : LREAL;    // rTorqueSP - |torque| (+ = pressure low)
+    _rStep          : LREAL;    // Correction step being issued (mm)
+    _rNetStep       : LREAL;    // Net commanded correction travel since pressure was reached (mm)
+    _bStepPulse     : BOOL;
     _bMoveSeen      : BOOL;     // Motor entered POSITIONING for the current move
     _bPulse         : BOOL;
+    _rApproach      : LREAL;    // rApproachPos clamped to <= 0
+    _rUnclamp       : LREAL;    // rUnclampPos clamped to <= 0
+    _rRelTarget     : LREAL;    // Unclamp release target (_rUnclamp or _rApproach)
 END_VAR
 VAR CONSTANT
     ST_HOME         : INT := 0;
@@ -75,7 +117,13 @@ END_VAR
     <Implementation>
       <ST><![CDATA[_rtResetFault(CLK := bResetFault);
 _bPulse := FALSE;
+_bStepPulse := FALSE;
 rCmd_Velocity := 0.0;
+
+// Convention guards: no target is ever greater than 0 (the closed end)
+_rApproach  := MIN(0.0, rApproachPos);
+_rUnclamp   := MIN(0.0, rUnclampPos);
+_rRelTarget := SEL(bReturnToApproach, _rUnclamp, _rApproach);
 
 IF NOT bEnable OR bMotorFault THEN
     nState := ST_HOME;
@@ -89,22 +137,26 @@ CASE nState OF
         _tonRetry(IN := FALSE);
         IF bEnable AND NOT bStop AND eMotorState = E_MotorState.STANDBY THEN
             IF bCmd_Clamp THEN
-                IF ABS(rActualPos - rApproachPos) <= rPosTolerance THEN
-                    nState := ST_SLOW;      // Already at the approach point
-                ELSE
-                    rCmd_Position := rApproachPos;
-                    _bPulse       := TRUE;
-                    nState        := ST_RAPID;
+                // Never clamp without a valid approach point (e.g. recipe size not in the table)
+                IF _rApproach < -rPosTolerance THEN
+                    IF ABS(rActualPos - _rApproach) <= rPosTolerance THEN
+                        nState := ST_SLOW;      // Already at the approach point
+                    ELSE
+                        rCmd_Position := _rApproach;
+                        _bPulse       := TRUE;
+                        nState        := ST_RAPID;
+                    END_IF
                 END_IF
-            ELSIF bCmd_Return AND ABS(rActualPos) > rPosTolerance THEN
-                rCmd_Position := 0.0;
+            ELSIF bCmd_Return AND ABS(rActualPos - _rUnclamp) > rPosTolerance THEN
+                rCmd_Position := _rUnclamp;
                 _bPulse       := TRUE;
                 nState        := ST_RETURN;
             END_IF
         END_IF
 
-    ST_RAPID:
-        rCmd_Position := rApproachPos;
+    ST_RAPID:  // Torque is IGNORED during the rapid traverse
+        rCmd_Position := _rApproach;
+        _tonTorque(IN := FALSE);
         IF eMotorState = E_MotorState.POSITIONING THEN
             _bMoveSeen := TRUE;
         END_IF
@@ -121,31 +173,59 @@ CASE nState OF
             _bPulse := TRUE;
         END_IF
 
-    ST_SLOW:
+    ST_SLOW:  // Positive = toward 0 (closed end): clamp in on the part
         rCmd_Velocity := ABS(rSlowSpeed);
-        _tonTorque(IN := rTorqueSP > 0.0 AND ABS(rActualTorque) >= rTorqueSP, PT := T#50MS);
+        _tonTorque(IN := rTorqueSP > 0.0 AND ABS(rActualTorque) >= rTorqueSP, PT := T#20MS);
         IF NOT bCmd_Clamp THEN
             rCmd_Velocity := 0.0;
             nState := ST_RETURN_WAIT;
         ELSIF _tonTorque.Q THEN
             rCmd_Velocity := 0.0;
             nState := ST_AT_PRESSURE;
-        ELSIF rActualPos >= rMaxTravel THEN
+        ELSIF rActualPos >= ABS(rOverTravel) THEN
             rCmd_Velocity := 0.0;
             bFault_OverTravel := TRUE;
             nState := ST_FAULT;
         END_IF
 
-    ST_AT_PRESSURE:
+    ST_AT_PRESSURE:  // Hold by proportional correction steps; the torque is smooth, so use it raw
         _tonTorque(IN := FALSE);
         IF NOT bCmd_Clamp THEN
             nState := ST_RETURN_WAIT;
+        ELSE
+            _rTorqueErr := rTorqueSP - ABS(rActualTorque);
+            // Wait for the torque creep to settle (motor idle) before judging the next step
+            _tonSettle(IN := eMotorState = E_MotorState.STANDBY, PT := tHoldSettle);
+            IF _tonSettle.Q AND ABS(_rTorqueErr) > ABS(rHoldBand) THEN
+                _rStep := LIMIT(-ABS(rHoldMaxStep),
+                                rHoldGain * _rTorqueErr / MAX(1.0, rHoldStiffness),
+                                ABS(rHoldMaxStep));
+                IF _rStep < 0.0 AND rActualPos <= _rApproach THEN
+                    _rStep := 0.0;                              // Never ease out past the approach point
+                END_IF
+                IF _rStep <> 0.0 THEN
+                    IF ABS(_rNetStep + _rStep) > ABS(rHoldMaxNet) THEN
+                        // Commanded travel is running away without the pressure responding
+                        bFault_OverTravel := TRUE;
+                        nState := ST_FAULT;
+                    ELSE
+                        _rNetStep         := _rNetStep + _rStep;
+                        rCmd_StepDistance := _rStep;
+                        _bStepPulse       := TRUE;
+                        _tonSettle(IN := FALSE);
+                    END_IF
+                END_IF
+            END_IF
+            IF rActualPos >= ABS(rOverTravel) THEN
+                bFault_OverTravel := TRUE;
+                nState := ST_FAULT;
+            END_IF
         END_IF
 
     ST_RETURN_WAIT:
         _tonTorque(IN := FALSE);
         IF eMotorState = E_MotorState.STANDBY THEN
-            rCmd_Position := 0.0;
+            rCmd_Position := _rRelTarget;
             _bPulse       := TRUE;
             _bMoveSeen    := FALSE;
             _tonRetry(IN := FALSE);
@@ -153,7 +233,6 @@ CASE nState OF
         END_IF
 
     ST_RETURN:
-        rCmd_Position := 0.0;
         IF eMotorState = E_MotorState.POSITIONING THEN
             _bMoveSeen := TRUE;
         END_IF
@@ -174,10 +253,24 @@ CASE nState OF
 
 END_CASE
 
+// Pressure-hold state exists only inside ST_AT_PRESSURE
+IF nState <> ST_AT_PRESSURE THEN
+    _rNetStep := 0.0;
+    _tonSettle(IN := FALSE);
+END_IF
+
 bCmd_MoveAbs := _bPulse;
-rFeedrate    := ABS(rRapidSpeed);
-bAtHome      := (nState = ST_HOME) AND ABS(rActualPos) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
+bCmd_Step    := _bStepPulse;
+// Correction steps run slowly; every other move uses the rapid speed
+rFeedrate    := SEL(nState = ST_AT_PRESSURE, ABS(rRapidSpeed), ABS(rHoldStepSpeed));
+bAtHome      := (nState = ST_HOME) AND ABS(rActualPos - _rUnclamp) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
+bAtRelease   := (nState = ST_HOME) AND ABS(rActualPos - _rRelTarget) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
 bAtPressure  := (nState = ST_AT_PRESSURE);
+// CLAMPED: asserts after the torque has stayed inside SP ± band for the debounce time; drops immediately when it leaves
+_tonClamped(IN := (nState = ST_AT_PRESSURE) AND rTorqueSP > 0.0
+                  AND ABS(ABS(rActualTorque) - rTorqueSP) <= ABS(rClampedBand),
+            PT := tClampedDebounce);
+bClamped     := _tonClamped.Q;
 bBusy        := (nState = ST_RAPID) OR (nState = ST_SLOW) OR (nState = ST_RETURN_WAIT) OR (nState = ST_RETURN);
 bActive      := (nState <> ST_HOME) OR (bCmd_Clamp AND bEnable);
 ]]></ST>

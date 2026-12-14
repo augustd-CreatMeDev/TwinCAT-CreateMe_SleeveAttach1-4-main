@@ -34,7 +34,6 @@ export const ALARM_DESCRIPTIONS: Record<string, string> = {
   Alarm_1154: 'SA1.4 · Left Clamp Servo — Drive / motor fault',
   Alarm_1155: 'SA1.4 · Right Clamp Servo — Over-travel before reaching the pressure setpoint',
   Alarm_1156: 'SA1.4 · Left Clamp Servo — Over-travel before reaching the pressure setpoint',
-  Alarm_1160: 'SA1.4 · Recipe size is not in the clamp table',
   // Inactivity
   Alarm_1200: 'SA1.4 · Heaters and vacuum off due to inactivity (20 min)',
 };

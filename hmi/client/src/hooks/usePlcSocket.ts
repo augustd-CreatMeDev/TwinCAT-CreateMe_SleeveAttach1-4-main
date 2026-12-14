@@ -8,7 +8,7 @@ const EMPTY_UPDATE: PlcUpdate = {
   system:   {},
   alarms:   {},
   recipeA1: {} as any,
-  clamp:    { settings: {}, table: [], right: {}, left: {} },
+  clamp:    { right: {}, left: {} },
   online:   false,
 };
 
@@ -80,7 +80,7 @@ export function usePlcSocket(): PlcUpdate {
               system:   msg.system   ?? {},
               alarms:   msg.alarms   ?? {},
               recipeA1: msg.recipeA1 ?? {},
-              clamp:    msg.clamp    ?? { settings: {}, table: [], right: {}, left: {} },
+              clamp:    msg.clamp    ?? { right: {}, left: {} },
               online:   msg.online   ?? false,
             };
           } else if (msg.type === 'delta') {

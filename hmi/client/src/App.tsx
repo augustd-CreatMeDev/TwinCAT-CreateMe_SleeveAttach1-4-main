@@ -6,11 +6,10 @@ import { RecipeScreen }           from './components/RecipeScreen';
 import { AreaScreen }             from './components/AreaScreen';
 import { DiagnosticsScreen }      from './components/DiagnosticsScreen';
 import ProductionScreen            from './components/ProductionScreen';
-import { ClampTableScreen }       from './components/ClampTableScreen';
 import type { RecipeState }       from './types';
 import type { UserRole }          from './types';
 
-type Page = 'home' | 'recipes' | 'area1' | 'diagnostics' | 'production' | 'clamp';
+type Page = 'home' | 'recipes' | 'area1' | 'diagnostics' | 'production';
 
 const EMPTY_RECIPE: RecipeState = {
   nSelectedRecipe:  0,
@@ -97,10 +96,6 @@ export default function App() {
                activeRecipe={recipeA1State.sActiveRecipeName}
                role={role}
                system={system} online={online} onBack={goHome} {...authProps} />;
-
-    case 'clamp':
-      return <ClampTableScreen clamp={clamp} recipeSize={recipeA1State.edit.sSize ?? ''}
-               role={role} online={online} onBack={goHome} {...authProps} />;
 
     case 'diagnostics':
       return <DiagnosticsScreen alarms={alarms} online={online} onBack={goHome} {...authProps} />;

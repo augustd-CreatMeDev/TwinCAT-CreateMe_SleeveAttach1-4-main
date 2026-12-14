@@ -7,13 +7,13 @@
 ================================================================================
       Drives one FB_Motor (SERVO, linear, user units = mm) against its hard stop
       and references the axis there.  The approach direction is the sign of
-      rHomeSpeed (positive by default).  The torque stop itself becomes 0 mm;
-      after zeroing, the clamp jogs rHomeOffset mm back off the stop and parks
-      there (at -rHomeOffset for a positive approach).
+      rHomeSpeed (positive: jog toward the closed end / mandril).  The torque
+      stop itself becomes 0 mm; after zeroing, the clamp jogs rHomeOffset mm back
+      to the open standby position (-rHomeOffset = -120 mm) and parks there.
   Place the call BEFORE the FB_Motor call in the same scan (like FB_ClampServo).
 
   Sequence (runs while bCmdHome = TRUE):
-        1 APPROACH  : jog at rHomeSpeed (+ by default) until |torque| >= rHomeTorque
+        1 APPROACH  : jog at rHomeSpeed (positive) until |torque| >= rHomeTorque
                   (debounced 100 ms).  More than rMaxTravel of travel without
                   hitting the stop => bFault.
         2 STOP_WAIT : velocity released; wait for the motor to rest + settle.
@@ -24,7 +24,7 @@
                           If the calibration did not take effect within 500 ms
                           => bFault (prevents a move on a stale coordinate).
             5 OFFSET    : pulse bCmd_MoveAbs — jog rHomeOffset mm back off the stop
-                          (to -rHomeOffset) and park there.
+                          (to -rHomeOffset, the open standby position) and park there.
         6 DONE_WAIT : bHomed = TRUE until bCmdHome is released.
         7 FAULT_WAIT: bFault = TRUE until bCmdHome is released.
 
@@ -42,9 +42,10 @@ FUNCTION_BLOCK FB_ClampHome
     END_VAR
 VAR_INPUT
     bCmdHome        : BOOL;     // Level: run the torque-homing sequence
-        rHomeSpeed      : LREAL;    // mm/s: approach speed; the SIGN sets the approach direction (+ = toward the mandril)
+    rHomeSpeed      : LREAL;    // mm/s: approach speed; the SIGN sets the approach direction (positive = toward the closed end / mandril)
     rHomeTorque     : LREAL;    // Drive torque units: hard-stop detection threshold
-    rHomeOffset     : LREAL;    // mm: jog-back distance after zeroing at the stop; sign is ignored
+    rHomeOffset     : LREAL;    // mm: jog-back distance after zeroing at the stop (= |standby position|); sign is ignored
+    rParkSpeed      : LREAL := 50.0;    // mm/s: speed of the jog-back move to the standby position
         rMaxTravel      : LREAL;    // mm: max travel while searching for the stop
     rActualPos      : LREAL;    // FB_Motor.rActualPosition
     rActualTorque   : LREAL;    // FB_Motor.rActualTorque
@@ -202,7 +203,7 @@ _mcSetPos(
 
 bCmd_MoveAbs  := _bPulseMove;
 rCmd_Position := -_rDir * ABS(rHomeOffset);   // Park position: back off the stop
-rFeedrate     := ABS(rHomeSpeed);
+rFeedrate     := ABS(rParkSpeed);
 bBusy         := (nState = ST_APPROACH) OR (nState = ST_STOP_WAIT)
               OR (nState = ST_CALIBRATE) OR (nState = ST_VERIFY) OR (nState = ST_OFFSET);
 ]]></ST>

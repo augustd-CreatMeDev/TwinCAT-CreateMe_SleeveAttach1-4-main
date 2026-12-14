@@ -176,14 +176,11 @@ VAR_GLOBAL
     bSM_ShirtDisc_Jog       : BOOL;     // SM → shirt disc: hold TRUE to jog
     bSM_Buzzer              : BOOL;     // SM → buzzer
     rSM_HtrMandril_SP       : REAL;     // SM → mandril heater active setpoint (Load or Bond)
-    bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (0 mm)
-    rSM_RightApproach       : REAL;     // SM → right clamp approach point (mm), from the clamp table
-    rSM_LeftApproach        : REAL;     // SM → left clamp approach point (mm), from the clamp table
-    bClampSizeMissing       : BOOL;     // PLC → HMI: active recipe size has no row in GVL_Clamp.arClampTable
+    bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (standby)
 
     // HMI clamp / unclamp (levels, honoured only in manual mode)
-    bClamp_HMI_Clamp        : BOOL;     // HMI: clamp both servos (manual approach point, recipe pressure setpoint)
-    bClamp_HMI_Return       : BOOL;     // HMI: return both servos to 0 mm; cleared once both are home
+    bClamp_HMI_Clamp        : BOOL;     // HMI: clamp both servos (approach point, then slow to the recipe pressure setpoint)
+    bClamp_HMI_Return       : BOOL;     // HMI: return both servos to the standby position; cleared once both are there
 
     // ================================================================
     // PROCESS CYCLE STATUS  (PLC → HMI)
@@ -227,6 +224,52 @@ VAR_GLOBAL
     // The PLC uses this to stamp cycle records.
     // ================================================================
     sCurrentOperator    : STRING(40);                    // Active operator name; blank when no one is logged in
+END_VAR
+
+// ════════════════════════════════════════════════════════════════════
+//  CLAMP CONSTANTS — HARD-CODED MACHINE SETUP
+//  These are engineering values maintained HERE in the PLC source only.
+//  VAR_GLOBAL CONSTANT: read-only at runtime — not editable from the
+//  HMI, ADS, or online. Change them here and download.
+// ════════════════════════════════════════════════════════════════════
+VAR_GLOBAL CONSTANT
+    // ── Clamp motion ────────────────────────────────────────────────
+    // 0 mm = the CLOSED end (clamp against the mandril, referenced by torque
+    // homing); OPEN is negative. Every size uses the same fixed approach point.
+    rClamp_MaxFeedrate       : REAL := 50.0;    // mm/s — absolute feed limit for the clamp servos
+    rClamp_RapidSpeed        : REAL := 50.0;    // mm/s — standby to approach point, and release/return moves
+    rClamp_SlowSpeed         : REAL := 2.0;     // mm/s — approach point to the pressure setpoint (positive jog, toward 0)
+    rClamp_ApproachPos       : REAL := -4.0;    // mm   — rapid-traverse stop for every clamp, then slow + to the torque limit
+    rClamp_OverTravel        : REAL := 2.0;     // mm   — travel allowed PAST home (0) while closing before an over-travel fault
+    rClamp_TorquePerPressure : REAL := 1.0;     // Drive torque units per PSI — 1:1
+    rClamp_UnclampPos        : REAL := -120.0;  // mm   — unclamp / standby position (open); keep = -rClamp_HomeOffset_*
+    rClamp_PosTolerance      : REAL := 0.5;     // mm   — "at position" band
+
+    // ── Pressure hold (AT_PRESSURE) ─────────────────────────────────
+    // Against a part the torque is an integrator of commanded travel (~200 PSI
+    // per mm) with a short creep after each move, so the hold uses small
+    // proportional correction STEPS: step = Gain * error / Stiffness (mm).
+    rClamp_HoldBand          : REAL := 2.0;     // PSI  — deadband: no correction inside SP ± band
+    tClamp_HoldSettle        : TIME := T#400MS; //        wait after every step for the torque creep to settle
+    rClamp_HoldStiffness     : REAL := 200.0;   // PSI per mm — measured clamp-vs-part stiffness (~200-230); lower = bigger steps
+    rClamp_HoldGain          : REAL := 0.5;     //      fraction of the estimated correction applied per step (< 1 avoids overshoot)
+    rClamp_HoldMaxStep       : REAL := 0.2;     // mm   — largest single correction step
+    rClamp_HoldMaxNet        : REAL := 3.0;     // mm   — max net correction travel while holding (windup guard → over-travel fault)
+    rClamp_HoldStepSpeed     : REAL := 2.0;     // mm/s — speed of each correction step
+
+    // ── CLAMPED status (used by the AUTO cycle) ─────────────────────
+    rClamp_ClampedBand       : REAL := 3.0;     // PSI  — clamped while |torque| is within SP ± band
+    tClamp_ClampedDebounce   : TIME := T#200MS; //        torque must stay in the band this long before CLAMPED asserts
+
+    // ── Clamp homing (home-to-torque) ───────────────────────────────
+    // Jog POSITIVE (toward the closed end / mandril) until torque trips; that
+    // point is zeroed (MC_SetPosition = 0). Each clamp then jogs its offset
+    // back to the open standby position (-offset) and parks there.
+    rClamp_HomeSpeed         : REAL := 5.0;     // mm/s — approach speed; SIGN = approach direction (positive = toward 0)
+    rClamp_HomeTorque        : REAL := 30.0;    // Drive torque units — hard-stop detection threshold (verify on the machine)
+    rClamp_HomeMaxTravel     : REAL := 160.0;   // mm   — max search travel before homing faults (must exceed the standby distance)
+    rClamp_HomeOffset_Right  : REAL := 120.0;   // mm   — RIGHT clamp jog-back after zeroing (= |rClamp_UnclampPos|)
+    rClamp_HomeOffset_Left   : REAL := 120.0;   // mm   — LEFT clamp jog-back after zeroing (= |rClamp_UnclampPos|)
 END_VAR
 ]]></Declaration>
   </GVL>

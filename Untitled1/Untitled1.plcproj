@@ -97,12 +97,6 @@
     <Compile Include="POUs\Objects\FB_ClampHome.TcPOU">
       <SubType>Code</SubType>
     </Compile>
-    <Compile Include="DUTs\ST_ClampGeometry.TcDUT">
-      <SubType>Code</SubType>
-    </Compile>
-    <Compile Include="GVLs\GVL_Clamp.TcGVL">
-      <SubType>Code</SubType>
-    </Compile>
     <Compile Include="POUs\MAIN.TcPOU">
       <SubType>Code</SubType>
     </Compile>

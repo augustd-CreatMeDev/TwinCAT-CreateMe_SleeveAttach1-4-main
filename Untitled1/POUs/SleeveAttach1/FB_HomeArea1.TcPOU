@@ -7,7 +7,8 @@
   Trigger A:  Area in Manual mode  AND  HMI home button pressed (rising edge).
   Trigger B:  System machine-home command (GVL_System.bCmdMachineHome).
   Trigger C:  HMI Abort Process active  AND  both 2-hand buttons held for 3 s.
-  Trigger D:  bExternalTrigger from FB_ProcessArea1 (AUTO mode).
+  Trigger D:  bExternalTrigger from FB_ProcessArea1 (AUTO mode).  With bSkipClamps
+              (end-of-cycle re-home) only the spindle and shirt disc are homed.
 
   Homing sequence:
     1. Stop all servo axes (bStopMotors) and let them settle for 500 ms.
@@ -37,6 +38,7 @@
 FUNCTION_BLOCK FB_HomeArea1
 VAR_INPUT
     bExternalTrigger    : BOOL;     (* Triggered by FB_ProcessArea1 when SM needs to home in AUTO mode *)
+    bSkipClamps         : BOOL;     (* With bExternalTrigger: home spindle / shirt disc only; the clamps stay where they are *)
 END_VAR
 VAR_OUTPUT
     bIsHoming           : BOOL;     (* TRUE while homing sequence is running         *)
@@ -63,6 +65,7 @@ VAR
     _bAnyRunning    : BOOL;
     _bAnyFault      : BOOL;
     _bClampsDone    : BOOL;
+    _bSkipClamps    : BOOL;         (* Latched at sequence start: clamps are not homed this run *)
 END_VAR
 VAR CONSTANT
     ST_IDLE         : INT := 0;
@@ -97,6 +100,9 @@ THEN
     GVL_Area1.bCmdAreaHome     := FALSE;    (* consume the home command *)
     GVL_Area1.bCmdAbortProcess := FALSE;    (* consume abort flag       *)
     _bHomed := FALSE;
+    (* End-of-cycle re-home keeps the clamps where they are; any operator / machine trigger homes everything *)
+    _bSkipClamps := bSkipClamps AND bExternalTrigger
+                    AND NOT (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome);
     nState  := ST_STOP_AXES;
 END_IF
 
@@ -128,15 +134,16 @@ CASE nState OF
         bStopMotors        := FALSE;
         bCmdSpindleHome    := GVL_Area1.bMtr_MandrilSpindle_Enable;
         bCmdShirtDiscHome  := GVL_Area1.bMtr_ShirtDisc_Enable;
-        bCmdRightClampHome := GVL_Area1.bMtr_RightClamp_Enable;
-        bCmdLeftClampHome  := GVL_Area1.bMtr_LeftClamp_Enable;
+        bCmdRightClampHome := GVL_Area1.bMtr_RightClamp_Enable AND NOT _bSkipClamps;
+        bCmdLeftClampHome  := GVL_Area1.bMtr_LeftClamp_Enable  AND NOT _bSkipClamps;
         _tonTimeout(IN := FALSE);
         nState := ST_WAIT_AXES;
 
     ST_WAIT_AXES:
         _tonTimeout(IN := TRUE, PT := T#60S);
-        _bClampsDone := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
-                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed);
+        _bClampsDone := _bSkipClamps
+                    OR ((NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
+                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed));
 
         IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault
            OR GVL_Area1.bRightClampHomeFault OR GVL_Area1.bLeftClampHomeFault OR _tonTimeout.Q THEN

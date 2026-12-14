@@ -90,7 +90,6 @@ const AREA_ALARM_KEYS: Record<string, string[]> = {
     'Alarm_1150','Alarm_1151','Alarm_1152',   // Mandril Spindle, Vacuum, Shirt Disc
     'Alarm_1153','Alarm_1154',                // Right Clamp, Left Clamp
     'Alarm_1155','Alarm_1156',                // Clamp over-travel
-    'Alarm_1160',                             // Clamp size missing
     'Alarm_1200',                             // Inactivity
   ],
 };
@@ -164,7 +163,6 @@ export const AreaScreen = React.memo(function AreaScreen({
   const unclampBoth = () => { plcWrite(`${gvl}.bClamp_HMI_Clamp`, false); plcWrite(`${gvl}.bClamp_HMI_Return`, true); };
   const clampLocked = !!areaData.bAreaAutoMode || !isEngineer;
   const clampWanted = !!areaData.bClamp_HMI_Clamp;
-  const torqueTarget = pressureSetpoint * (clamp.settings.rTorquePerPressure ?? 0);
 
   return (
     <div className="app">
@@ -342,20 +340,23 @@ export const AreaScreen = React.memo(function AreaScreen({
           <div className="area-content-section">
             <div className="area-content-title">CLAMP</div>
             <div className="motor-card" style={{ maxWidth: '34rem' }}>
-              {areaData.bClampSizeMissing && (
-                <div className="fault-chip" style={{ marginBottom: '0.5rem' }}>RECIPE SIZE NOT IN CLAMP TABLE</div>
-              )}
               {([['A1_MtrLeftClamp', 'LEFT', clamp.left], ['A1_MtrRightClamp', 'RIGHT', clamp.right]] as const).map(([mid, name, seq]) => {
                 const m = motorData[mid] ?? {};
                 const st = seq.nState ?? 0;
                 const homeSt = name === 'LEFT' ? areaData.nLeftClampHomeState : areaData.nRightClampHomeState;
                 const homeFault = name === 'LEFT' ? areaData.bLeftClampHomeFault : areaData.bRightClampHomeFault;
-                const color = seq.bFault_OverTravel ? 'var(--red)' : seq.bAtPressure ? 'var(--green)' : seq.bBusy ? 'var(--orange)' : undefined;
+                const color = seq.bFault_OverTravel ? 'var(--red)' : seq.bClamped ? 'var(--green)' : (seq.bAtPressure || seq.bBusy) ? 'var(--orange)' : undefined;
                 return (
                   <div key={name} className="motor-status-row" style={{ marginBottom: '0.3rem' }}>
                     <div className="led-row">
-                      <span className={`dot ${seq.bAtPressure ? 'dot--green' : seq.bBusy ? 'dot--orange dot--pulse' : ''}`} />
+                      <span className={`dot ${seq.bClamped ? 'dot--green' : (seq.bAtPressure || seq.bBusy) ? 'dot--orange dot--pulse' : ''}`} />
                       <span style={{ color, fontWeight: 700 }}>{name}: {seq.bFault_OverTravel ? 'OVER-TRAVEL' : (CLAMP_STATE_NAMES[st] ?? `STATE ${st}`)}</span>
+                      {seq.bClamped && (
+                        <span style={{ background: 'var(--green)', color: '#04210f', fontWeight: 800, fontSize: '11px',
+                                       padding: '1px 8px', borderRadius: '3px', marginLeft: '0.6rem', letterSpacing: '0.05em' }}>
+                          CLAMPED
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
                       {(m.rActualPosition ?? 0).toFixed(1)} mm &nbsp;|&nbsp; torque {(m.rActualTorque ?? 0).toFixed(1)}
@@ -365,9 +366,12 @@ export const AreaScreen = React.memo(function AreaScreen({
                   </div>
                 );
               })}
-              <div style={{ fontSize: '12px', color: 'var(--muted)', margin: '0.3rem 0' }}>
-                Pressure setpoint {pressureSetpoint} &rarr; torque target {torqueTarget.toFixed(1)} &nbsp;|&nbsp;
-                slow-down point {(clamp.settings.rManualApproachMm ?? 0).toFixed(0)} mm (manual)
+              <div style={{ fontSize: '12px', color: 'var(--muted)', margin: '0.3rem 0', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <span>Pressure setpoint {pressureSetpoint}</span>
+                <span className={`dot ${clamp.left.bClamped && clamp.right.bClamped ? 'dot--green' : ''}`} />
+                <span style={{ fontWeight: 700, color: clamp.left.bClamped && clamp.right.bClamped ? 'var(--green)' : 'var(--muted)' }}>
+                  {clamp.left.bClamped && clamp.right.bClamped ? 'BOTH CLAMPED' : 'NOT CLAMPED'}
+                </span>
               </div>
               <div className="heater-btn-row">
                 <button className={`btn${clampWanted ? ' btn--enable-on' : ''}`} style={{ flex: 1 }}

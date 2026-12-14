@@ -13,11 +13,11 @@
     IDLE
     │  Area enabled + AUTO mode?
     ├─ NOT homed → PRE_HOME: wait for 2-hand press → trigger homing FB
-    └─ Homed     → READY_WAIT: safety door closed + clamp size in table +
+    └─ Homed     → READY_WAIT: safety door closed +
                       hold both 2-hand buttons 2 s to start the cycle
                       ↓
     START_CYCLE
-      • Mandril heater SP ← Bond SP ; approach points snapshot from the clamp table
+      • Mandril heater SP ← Bond SP
       • nClampCount := 0 ; bCycleRunning := TRUE
                       ↓
     SPINDLE_ZERO → WAIT_SPINDLE_ZERO  — mandril spindle and shirt disc step to 0°
@@ -40,9 +40,11 @@
                       ↓
     DONE → bCycleRunning := FALSE → IDLE
 
-  Clamp: both servos rapid to the approach point (clamp table, by recipe size),
-  then slowly to the torque setpoint (recipe pressure setpoint), then dwell
-  rPressTime seconds.  Unclamp returns both to 0 mm.  See FB_ClampServo.
+  Clamp: both servos rapid to the fixed approach point (-4 mm, every size),
+  then slowly positive to the torque setpoint (recipe pressure setpoint) and
+  hold it by correction steps; the dwell runs while BOTH clamps report CLAMPED
+  (|torque| within SP ± 3 PSI), for rPressTime seconds.  Unclamp returns both to
+  the standby position (-120 mm).  See FB_ClampServo.
 
   Rotation: the mandril spindle and the shirt disc step by their recipe index
   degrees at their recipe speeds.
@@ -75,12 +77,6 @@ VAR
 
     (* Watchdog on the waits that depend on the clamps *)
     _tonStep        : TON;
-
-    (* Clamp table lookup — refreshed every scan *)
-    _i              : INT;
-    _bSizeFound     : BOOL;
-    _rRightAppr     : REAL;
-    _rLeftAppr      : REAL;
 
     (* Indexing of mandril spindle and shirt disc *)
     _bSpindleCmd    : BOOL;
@@ -140,7 +136,9 @@ END_VAR
    and the homing triggers continue to work in MANUAL mode.
    bExternalTrigger is TRUE only when this SM is in ST_HOMING / ST_END_SPINDLE_HOME.
    ═══════════════════════════════════════════════════════════════════════════ *)
-GVL_Area1.fbHomeArea1(bExternalTrigger := (nState = ST_HOMING) OR (nState = ST_END_SPINDLE_HOME));
+GVL_Area1.fbHomeArea1(
+    bExternalTrigger := (nState = ST_HOMING) OR (nState = ST_END_SPINDLE_HOME),
+    bSkipClamps      := (nState = ST_END_SPINDLE_HOME));
 
 (* ── Expose state for HMI / diagnostics ──────────────────────────────────── *)
 nCurrentState := nState;
@@ -158,22 +156,6 @@ GVL_Area1.bSM_Buzzer             := FALSE;
 _bHeatersAtTemp := GVL_Area1.fbHtr_Mandril.bAtSetpoint
                 AND GVL_Area1.fbHtr_LeftClamp.bAtSetpoint
                 AND GVL_Area1.fbHtr_RightClamp.bAtSetpoint;
-
-(* ── Clamp table lookup: row whose size matches the recipe size ──────────── *)
-_bSizeFound := FALSE;
-_rRightAppr := 0.0;
-_rLeftAppr  := 0.0;
-IF GVL_Recipe.stEditRecipe_A1.sSize <> '' THEN
-    FOR _i := 0 TO 9 DO
-        IF GVL_Clamp.arClampTable[_i].sSize = GVL_Recipe.stEditRecipe_A1.sSize THEN
-            _bSizeFound := TRUE;
-            _rRightAppr := GVL_Clamp.arClampTable[_i].rRightApproach;
-            _rLeftAppr  := GVL_Clamp.arClampTable[_i].rLeftApproach;
-            EXIT;
-        END_IF
-    END_FOR
-END_IF
-GVL_Area1.bClampSizeMissing := NOT _bSizeFound AND GVL_Area1.bAreaAutoMode AND GVL_Area1.bAreaEnable;
 
 (* ── Rising edges: both 2-hand buttons pressed (ST_PRE_HOME) / foot pedal ─── *)
 _rt2Hand_Home(CLK := GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2);
@@ -300,8 +282,8 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_READY_WAIT — Homed; maintain Load SP; with the safety door closed and
-                       the recipe size in the clamp table, hold both 2-hand 2 s → start
+       ST_READY_WAIT — Homed; maintain Load SP; with the safety door closed,
+                       hold both 2-hand 2 s → start
        ───────────────────────────────────────────────────────────────────── *)
     ST_READY_WAIT:
         GVL_Area1.rSM_HtrMandril_SP := GVL_Recipe.stEditRecipe_A1.rMandrilLoadHeat;
@@ -311,7 +293,7 @@ CASE nState OF
         END_IF
         _ton2Hand_Start(
             IN := GVL_IO.bA1_2Hand_1 AND GVL_IO.bA1_2Hand_2 AND NOT _bNeedButtonRelease
-                  AND GVL_IO.bA1_SafetyDoor AND _bSizeFound,
+                  AND GVL_IO.bA1_SafetyDoor,
             PT := T#2S);
 
         IF NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable THEN
@@ -366,16 +348,13 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_START_CYCLE — Initialise cycle; switch mandril heater to Bond SP;
-                        snapshot the clamp approach points for this cycle.
+       ST_START_CYCLE — Initialise cycle; switch mandril heater to Bond SP.
        ───────────────────────────────────────────────────────────────────── *)
     ST_START_CYCLE:
         nClampCount                  := 0;
         GVL_Area1.bCycleRunning      := TRUE;
         GVL_Area1.bCycleComplete     := FALSE;
         GVL_Area1.rSM_HtrMandril_SP  := GVL_Recipe.stEditRecipe_A1.rMandrilBondHeat;
-        GVL_Area1.rSM_RightApproach  := _rRightAppr;
-        GVL_Area1.rSM_LeftApproach   := _rLeftAppr;
         _bNeedButtonRelease          := TRUE;
         nState := ST_SPINDLE_ZERO;
 
@@ -435,7 +414,7 @@ CASE nState OF
     ST_WAIT_CLAMP:
         GVL_Area1.bSM_Clamp := TRUE;
         _tonStep(IN := TRUE, PT := T#30S);
-        IF GVL_Area1.fbClamp_Right.bAtPressure AND GVL_Area1.fbClamp_Left.bAtPressure THEN
+        IF GVL_Area1.fbClamp_Right.bClamped AND GVL_Area1.fbClamp_Left.bClamped THEN
             (* Sample press time once to avoid mid-press recipe changes *)
             _tPressDuration := UDINT_TO_TIME(
                 REAL_TO_UDINT(GVL_Recipe.stEditRecipe_A1.rPressTime * 1000.0));
@@ -455,7 +434,7 @@ CASE nState OF
     ST_PRESS_TIME:
         GVL_Area1.bSM_Clamp := TRUE;
         _tonPressTime(
-            IN := GVL_Area1.fbClamp_Right.bAtPressure AND GVL_Area1.fbClamp_Left.bAtPressure,
+            IN := GVL_Area1.fbClamp_Right.bClamped AND GVL_Area1.fbClamp_Left.bClamped,
             PT := _tPressDuration);
         IF _tonPressTime.Q THEN
             _tonPressTime(IN := FALSE);
@@ -463,19 +442,21 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_UNCLAMP — Release: both clamps return to 0 mm (bSM_Clamp FALSE).
+       ST_UNCLAMP — Release: clamps retract to the unclamp position (-120 mm;
+                    bSM_Clamp FALSE).
        ───────────────────────────────────────────────────────────────────── *)
     ST_UNCLAMP:
         _tonStep(IN := FALSE);
         nState := ST_WAIT_UNCLAMP;
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_WAIT_UNCLAMP — Both clamps at 0 mm; increment counter.
+       ST_WAIT_UNCLAMP — Both clamps back at the unclamp position (-120 mm);
+                         increment counter.
                          → rotate if more clamps are needed; else cycle complete.
        ───────────────────────────────────────────────────────────────────── *)
     ST_WAIT_UNCLAMP:
         _tonStep(IN := TRUE, PT := T#30S);
-        IF GVL_Area1.fbClamp_Right.bAtHome AND GVL_Area1.fbClamp_Left.bAtHome THEN
+        IF GVL_Area1.fbClamp_Right.bAtRelease AND GVL_Area1.fbClamp_Left.bAtRelease THEN
             _tonStep(IN := FALSE);
             nClampCount := nClampCount + 1;
             IF nClampCount < CLAMP_CYCLES THEN
@@ -535,8 +516,8 @@ CASE nState OF
         nState := ST_END_SPINDLE_HOME;
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_END_SPINDLE_HOME — bExternalTrigger fires FB_HomeArea1: spindle and
-       shirt disc re-home while the clamps stay at 0 mm.
+       ST_END_SPINDLE_HOME — bExternalTrigger fires FB_HomeArea1 (bSkipClamps = TRUE):
+       spindle and shirt disc re-home while the clamps stay at the unclamp position (-120 mm).
        ───────────────────────────────────────────────────────────────────── *)
     ST_END_SPINDLE_HOME:
         IF GVL_Area1.bIsHoming THEN

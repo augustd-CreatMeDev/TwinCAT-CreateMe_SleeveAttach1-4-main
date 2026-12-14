@@ -41,7 +41,6 @@ GVL_Alarms.Alarm_1153 := GVL_Area1.fbMtr_RightClamp.bFault;
 GVL_Alarms.Alarm_1154 := GVL_Area1.fbMtr_LeftClamp.bFault;
 GVL_Alarms.Alarm_1155 := GVL_Area1.fbClamp_Right.bFault_OverTravel;
 GVL_Alarms.Alarm_1156 := GVL_Area1.fbClamp_Left.bFault_OverTravel;
-GVL_Alarms.Alarm_1160 := GVL_Area1.bClampSizeMissing;
 
 // ── Inactivity (Alarm ID 1200) ──────────────────────────────────────────────
 GVL_Alarms.Alarm_1200 := GVL_Area1.bInactivity;  // Heaters off due to 20 min inactivity
@@ -55,7 +54,7 @@ GVL_Alarms.bAnyArea1Alarm :=
     OR GVL_Alarms.Alarm_1106 OR GVL_Alarms.Alarm_1107 OR GVL_Alarms.Alarm_1108
     OR GVL_Alarms.Alarm_1150 OR GVL_Alarms.Alarm_1151 OR GVL_Alarms.Alarm_1152
     OR GVL_Alarms.Alarm_1153 OR GVL_Alarms.Alarm_1154
-    OR GVL_Alarms.Alarm_1155 OR GVL_Alarms.Alarm_1156 OR GVL_Alarms.Alarm_1160
+    OR GVL_Alarms.Alarm_1155 OR GVL_Alarms.Alarm_1156
     OR GVL_Alarms.Alarm_1200;
 
 // ── Safety door status (HMI display)

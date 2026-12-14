@@ -25,10 +25,6 @@ import {
   RECIPE_SCALARS,
   RECIPE_EDIT_FIELDS,
   RECIPE_SLOT_COUNT,
-  CLAMP_GVL,
-  CLAMP_TABLE_SLOTS,
-  CLAMP_TABLE_FIELDS,
-  CLAMP_SETTINGS,
   CLAMP_SERVOS,
   CLAMP_SERVO_SYMBOLS,
 } from './ads-map';
@@ -89,15 +85,11 @@ let systemState: Record<string, unknown> = {};
 let alarmState: Record<string, boolean> = {};
 let plcOnline = false;
 
-// Clamp geometry table, clamp settings and the two clamp sequencers
+// The two clamp sequencers (status only — all clamp settings are PLC constants)
 let clampState: {
-  settings: Record<string, unknown>;
-  table:    Record<string, unknown>[];
   right:    Record<string, unknown>;
   left:     Record<string, unknown>;
 } = {
-  settings: {},
-  table:    Array.from({ length: CLAMP_TABLE_SLOTS }, () => ({})),
   right:    {},
   left:     {},
 };
@@ -336,33 +328,8 @@ async function startSubs(): Promise<void> {
     }
   }
 
-  // Clamp settings
-  for (const sym of CLAMP_SETTINGS) {
-    try {
-      const s = await ads.subscribe(`${CLAMP_GVL}.${sym}`, (d: any) => {
-        clampState.settings[sym] = d.value;
-        scheduleBroadcast();
-      }, SUBSCRIPTION_CYCLE_MS);
-      subs.push(s);
-    } catch (e: any) {
-      console.warn(`[ADS] Clamp setting subscribe failed: ${sym} —`, e.message);
-    }
-  }
-
-  // Clamp geometry table
-  for (let i = 0; i < CLAMP_TABLE_SLOTS; i++) {
-    for (const f of CLAMP_TABLE_FIELDS) {
-      try {
-        const s = await ads.subscribe(`${CLAMP_GVL}.arClampTable[${i}].${f}`, (d: any) => {
-          clampState.table[i][f] = d.value;
-          scheduleBroadcast();
-        }, SUBSCRIPTION_CYCLE_MS);
-        subs.push(s);
-      } catch (e: any) {
-        console.warn(`[ADS] Clamp table subscribe failed: [${i}].${f} —`, e.message);
-      }
-    }
-  }
+  // Clamp settings and geometry table — removed from the HMI; they are
+  // hard-coded constants in GVL_Area1 (PLC source).
 
   // Clamp sequencer status (right / left)
   for (const servo of CLAMP_SERVOS) {

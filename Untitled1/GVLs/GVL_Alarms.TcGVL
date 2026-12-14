@@ -67,7 +67,6 @@ VAR_GLOBAL
     Alarm_1154          : BOOL;     // Left Clamp Servo  — Drive / motor fault
     Alarm_1155          : BOOL;     // Right Clamp Servo — Over-travel before reaching the pressure setpoint
     Alarm_1156          : BOOL;     // Left Clamp Servo  — Over-travel before reaching the pressure setpoint
-    Alarm_1160          : BOOL;     // Recipe size has no row in the clamp geometry table
 
     // ================================================================
     //  AREA 1 — INACTIVITY  (1200)

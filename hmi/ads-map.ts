@@ -48,16 +48,9 @@ export const RECIPE_EDIT_FIELDS = [
 // Number of recipe slots.
 export const RECIPE_SLOT_COUNT = 10;
 
-// ── Clamp geometry table, motion settings and sequencers ──────────────────────
-export const CLAMP_GVL         = 'GVL_Clamp';
-export const CLAMP_TABLE_SLOTS = 10;
-export const CLAMP_TABLE_FIELDS = ['sSize', 'rRightApproach', 'rLeftApproach'] as const;
-export const CLAMP_SETTINGS = [
-  'rRapidSpeed', 'rSlowSpeed', 'rMaxTravel',
-  'rTorquePerPressure', 'rManualApproachMm', 'rPosTolerance',
-  'rHomeSpeed', 'rHomeTorque', 'rHomeOffset_Right', 'rHomeOffset_Left',
-] as const;
-
+// ── Clamp sequencer status ─────────────────────────────────────────────────────
+// (Clamp geometry table and all clamp settings are hard-coded constants in
+//  GVL_Area1 — maintained in the PLC source, not on the HMI.)
 export const CLAMP_SERVOS = [
   { id: 'right', symBase: 'GVL_Area1.fbClamp_Right' },
   { id: 'left',  symBase: 'GVL_Area1.fbClamp_Left'  },
@@ -65,7 +58,7 @@ export const CLAMP_SERVOS = [
 
 // Symbols subscribed from each FB_ClampServo instance.
 export const CLAMP_SERVO_SYMBOLS = [
-  'bActive', 'bAtHome', 'bAtPressure', 'bBusy', 'bFault_OverTravel', 'nState',
+  'bActive', 'bAtHome', 'bAtPressure', 'bClamped', 'bBusy', 'bFault_OverTravel', 'nState',
 ] as const;
 
 // ── Heater instances ──────────────────────────────────────────────────────────

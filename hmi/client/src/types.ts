@@ -38,7 +38,6 @@ export interface AreaData {
   bCycleAborted?:    boolean;   // TRUE while SM is in ABORT state
   bCmdAbortProcess?: boolean;   // TRUE while abort command is pending
   nCurrentStep?:     number;    // Process SM state step number
-  bClampSizeMissing?: boolean;  // Active recipe size has no row in the clamp table
   bClamp_HMI_Clamp?:  boolean;  // Manual clamp command
   bClamp_HMI_Return?: boolean;  // Manual unclamp (return to 0 mm) command
   bIO_Alive?:        boolean;   // Remote IO terminal alive (GVL_IO.nA1_IO_State)
@@ -122,32 +121,12 @@ export interface ClampServoStatus {
   nState?:            number;
   bAtHome?:           boolean;
   bAtPressure?:       boolean;
+  bClamped?:          boolean;   // holding and torque within the clamped band of the setpoint
   bBusy?:             boolean;
   bFault_OverTravel?: boolean;
 }
 
-export interface ClampTableRow {
-  sSize?:          string;
-  rRightApproach?: number;   // mm from home
-  rLeftApproach?:  number;   // mm from home
-}
-
-export interface ClampSettings {
-  rRapidSpeed?:        number;   // mm/s
-  rSlowSpeed?:         number;   // mm/s
-  rMaxTravel?:         number;   // mm
-  rTorquePerPressure?: number;   // drive torque units per pressure-setpoint unit
-  rManualApproachMm?:  number;   // mm
-  rPosTolerance?:      number;   // mm
-  rHomeSpeed?:         number;   // mm/s — torque-homing approach speed (sign = direction)
-  rHomeTorque?:        number;   // drive torque units — hard-stop detection threshold
-  rHomeOffset_Right?:  number;   // mm — right clamp back-off from its stop to zero
-  rHomeOffset_Left?:   number;   // mm — left clamp back-off from its stop to zero
-}
-
 export interface ClampData {
-  settings: ClampSettings;
-  table:    ClampTableRow[];
   right:    ClampServoStatus;
   left:     ClampServoStatus;
 }
