@@ -104,6 +104,7 @@ VAR_GLOBAL
     bMtr_MandrilSpindle_HMI_MoveAbs : BOOL;     // Rising edge: MC_MoveAbsolute to rMtr_MandrilSpindle_HMI_TargetPos
     rMtr_MandrilSpindle_HMI_TargetPos : LREAL;  // Absolute target (degrees)
     rMtr_MandrilSpindle_StepDeg     : REAL := 90.0;     // Step increment (degrees)
+    rMtr_MandrilSpindle_Feedrate    : REAL := 60.0;     // Manual jog / step / move speed (degrees/s); AUTO uses the recipe speed
     rMtr_MandrilSpindle_UnitsPerRev : LREAL := 440.2957; // Encoder units per 360° — must match NC axis scaling
 
     // HMI manual motion commands — Shirt Disc (mirrors the Mandril Spindle)
@@ -115,6 +116,7 @@ VAR_GLOBAL
     bMtr_ShirtDisc_HMI_MoveAbs      : BOOL;
     rMtr_ShirtDisc_HMI_TargetPos    : LREAL;
     rMtr_ShirtDisc_StepDeg          : REAL := 90.0;
+    rMtr_ShirtDisc_Feedrate         : REAL := 60.0;     // Manual jog / step / move speed (degrees/s); AUTO uses the recipe speed
     rMtr_ShirtDisc_UnitsPerRev      : LREAL := 360.0;   // Encoder units per 360° — set to match NC axis scaling
 
     // HMI manual motion commands — Right Clamp servo (linear, user units = mm)

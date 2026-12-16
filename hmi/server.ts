@@ -245,6 +245,19 @@ async function startSubs(): Promise<void> {
     }
   }
 
+  // Manual feedrate setting (GVL rMtr_X_Feedrate, in mm/s or °/s). Not every motor has one,
+  // and an older PLC build may not have the symbol yet, so a failed subscribe is not an error.
+  for (const mtr of ALL_MOTORS) {
+    const [gvl, inst] = mtr.symBase.split('.');
+    try {
+      const s = await ads.subscribe(`${gvl}.r${inst.slice(2)}_Feedrate`, (d: any) => {
+        motorState[mtr.id].rFeedrateSetting = unwrap(d.value);
+        scheduleBroadcast();
+      }, SUBSCRIPTION_CYCLE_MS);
+      subs.push(s);
+    } catch { /* symbol not present */ }
+  }
+
   // Area status symbols
   for (const area of AREAS) {
     for (const sym of AREA_STATUS_SYMBOLS) {

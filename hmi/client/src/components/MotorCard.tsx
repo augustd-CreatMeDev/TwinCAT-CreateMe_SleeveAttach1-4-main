@@ -192,7 +192,8 @@ export const MotorCard = React.memo(function MotorCard({ label, data, symBase, a
                         type="number"
                         className="hmi-input"
                         style={{ flex: 1, padding: '0.3rem 0.5rem', fontSize: '13px' }}
-                        value={feedStr !== '' ? feedStr : (data.rManualFeedrate ?? 0).toFixed(1)}
+                        value={feedStr !== '' ? feedStr : (data.rFeedrateSetting !== undefined ? data.rFeedrateSetting.toFixed(1) : '')}
+                        placeholder="not in PLC build"
                         onChange={e => setFeedStr(e.target.value)}
                         onBlur={() => commitNumber(feedStr, v('r', 'Feedrate'), () => setFeedStr(''))}
                         min="0.1"

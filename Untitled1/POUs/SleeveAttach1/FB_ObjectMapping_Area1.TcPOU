@@ -199,7 +199,10 @@ GVL_Area1.fbMtr_MandrilSpindle(
     rCmd_Velocity   := SEL(fbHomeSpindle.bApproach,
                            SEL(GVL_Area1.bSM_Spindle_Jog, 0.0, _rSpindleSpeedUps),
                            ABS(GVL_Area1.rSpindleHomeFeedrate)),
-    rManualFeedrate := _rSpindleSpeedUps,
+    // Manual jog / step / move use the HMI feedrate (deg/s → encoder units/s); AUTO, cycle and homing use the recipe speed.
+    rManualFeedrate := SEL(bMtrForceAuto,
+                           LIMIT(0.1, GVL_Area1.rMtr_MandrilSpindle_Feedrate, 360.0) * GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev / 360.0,
+                           _rSpindleSpeedUps),
     bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
     rStepIncrement  := GVL_Area1.rMtr_MandrilSpindle_StepDeg,
     bHMI_Run        := GVL_Area1.bMtr_MandrilSpindle_HMI_Run,
@@ -227,7 +230,10 @@ GVL_Area1.fbMtr_ShirtDisc(
     rCmd_Velocity   := SEL(fbHomeShirtDisc.bApproach,
                            SEL(GVL_Area1.bSM_ShirtDisc_Jog, 0.0, _rShirtDiscSpeedUps),
                            ABS(GVL_Area1.rShirtDiscHomeFeedrate)),
-    rManualFeedrate := _rShirtDiscSpeedUps,
+    // Manual jog / step / move use the HMI feedrate (deg/s → encoder units/s); AUTO, cycle and homing use the recipe speed.
+    rManualFeedrate := SEL(bMtrForceAuto,
+                           LIMIT(0.1, GVL_Area1.rMtr_ShirtDisc_Feedrate, 360.0) * GVL_Area1.rMtr_ShirtDisc_UnitsPerRev / 360.0,
+                           _rShirtDiscSpeedUps),
     bCmd_Stop       := GVL_Area1.fbHomeArea1.bStopMotors,
     rStepIncrement  := GVL_Area1.rMtr_ShirtDisc_StepDeg,
     bHMI_Run        := GVL_Area1.bMtr_ShirtDisc_HMI_Run,

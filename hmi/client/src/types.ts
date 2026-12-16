@@ -69,6 +69,7 @@ export interface MotorData {
   rOut_FreqHz?:      number;   // VFD: frequency command (Hz, 0-60)
   rActualFreqHz?:    number;   // VFD: frequency feedback (Hz, 0-60)
   rManualFeedrate?:  number;   // SERVO: manual jog / step / move speed (units/s)
+  rFeedrateSetting?: number;   // GVL rMtr_X_Feedrate: operator feedrate setting (mm/s or °/s); undefined if the PLC has no such symbol
   bHMI_Run?:         boolean;
   bHMI_JogPos?:      boolean;
   bHMI_JogNeg?:      boolean;

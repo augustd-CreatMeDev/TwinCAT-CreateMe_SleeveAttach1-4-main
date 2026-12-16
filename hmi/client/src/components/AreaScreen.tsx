@@ -61,7 +61,7 @@ const MTR_LABELS: Record<string, string> = {
 };
 
 // Servos whose manual speed is a GVL value (rMtr_X_Feedrate) instead of coming from the recipe.
-const MTR_HAS_FEEDRATE = new Set(['A1_MtrRightClamp', 'A1_MtrLeftClamp']);
+const MTR_HAS_FEEDRATE = new Set(['A1_MtrMandrilSpindle', 'A1_MtrShirtDisc', 'A1_MtrRightClamp', 'A1_MtrLeftClamp']);
 
 // ── heater symBase for writes ─────────────────────────────────────────────────
 const HTR_SYMBASE: Record<string, string> = {
