@@ -153,6 +153,7 @@ GVL_Area1.bSM_Spindle_Jog        := FALSE;
 GVL_Area1.bSM_ShirtDisc_Step     := FALSE;
 GVL_Area1.bSM_ShirtDisc_Jog      := FALSE;
 GVL_Area1.bSM_Buzzer             := FALSE;
+GVL_Area1.bSM_VacuumOff          := FALSE;
 
 (* ── Heater at-setpoint check — uses rSM_HtrMandril_SP (Load or Bond, as set by SM) ─ *)
 _bHeatersAtTemp := GVL_Area1.fbHtr_Mandril.bAtSetpoint
@@ -429,9 +430,13 @@ CASE nState OF
        ST_PRESS_TIME — Dwell rPressTime seconds while both clamps hold pressure.
                        The timer only runs while both are at pressure, so a
                        re-clamp after a pause does not count as dwell.
+                       The vacuum is OFF for the dwell and comes back on
+                       tVacuum_RestartLead before the dwell ends (before the unclamp).
        ───────────────────────────────────────────────────────────────────── *)
     ST_PRESS_TIME:
         GVL_Area1.bSM_Clamp := TRUE;
+        GVL_Area1.bSM_VacuumOff := _tPressDuration > GVL_Area1.tVacuum_RestartLead
+                                   AND _tonPressTime.ET < _tPressDuration - GVL_Area1.tVacuum_RestartLead;
         GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _tonPressTime(
             IN := GVL_Area1.fbClamp_Right.bClamped AND GVL_Area1.fbClamp_Left.bClamped,

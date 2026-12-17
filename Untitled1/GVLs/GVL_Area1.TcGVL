@@ -175,6 +175,7 @@ VAR_GLOBAL
     rSM_ShirtDisc_StepDist  : LREAL;    // SM → shirt disc: step distance in degrees (signed)
     bSM_ShirtDisc_Jog       : BOOL;     // SM → shirt disc: hold TRUE to jog
     bSM_Buzzer              : BOOL;     // SM → buzzer
+    bSM_VacuumOff           : BOOL;     // SM → vacuum: TRUE = shut the vacuum off (clamps clamped, press dwell)
     rSM_HtrMandril_SP       : REAL;     // SM → mandril heater active setpoint (Load or Bond)
     bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (standby)
     bSM_ClampReleaseMid     : BOOL;     // SM → both clamps: TRUE = unclamp only to rClamp_CycleReleasePos (more clamp cycles follow)
@@ -251,11 +252,12 @@ VAR_GLOBAL CONSTANT
     // Against a part the torque is an integrator of commanded travel (~200 PSI
     // per mm) with a short creep after each move, so the hold uses small
     // proportional correction STEPS: step = Gain * error / Stiffness (mm).
-    rClamp_HoldBand          : REAL := 2.0;     // PSI  — deadband: no correction inside SP ± band
+    rClamp_HoldBand          : REAL := 0.4;     // PSI  — deadband: no correction inside SP ± band
     tClamp_HoldSettle        : TIME := T#400MS; //        wait after every step for the torque creep to settle
     rClamp_HoldStiffness     : REAL := 200.0;   // PSI per mm — measured clamp-vs-part stiffness (~200-230); lower = bigger steps
     rClamp_HoldGain          : REAL := 0.5;     //      fraction of the estimated correction applied per step (< 1 avoids overshoot)
     rClamp_HoldMaxStep       : REAL := 0.2;     // mm   — largest single correction step
+    rClamp_HoldMinStep       : REAL := 0.003;   // mm   — smallest correction step so a small error is still corrected (keep <= 2 * HoldBand / HoldStiffness)
     rClamp_HoldMaxNet        : REAL := 3.0;     // mm   — max net correction travel while holding (windup guard → over-travel fault)
     rClamp_HoldStepSpeed     : REAL := 2.0;     // mm/s — speed of each correction step
 
@@ -277,6 +279,9 @@ VAR_GLOBAL CONSTANT
     // Mandril spindle and shirt disc index together by this fixed angle at the
     // mandril recipe speed.
     rIndexDegrees            : REAL := 60.0;    // deg  — index rotation per step
+
+    // ── Vacuum ──────────────────────────────────────────────────────
+    tVacuum_RestartLead      : TIME := T#1S;    //      vacuum turns back on this long before the clamps unclamp
 END_VAR
 ]]></Declaration>
   </GVL>

@@ -57,11 +57,12 @@ VAR_INPUT
     rRapidSpeed     : LREAL;    // mm/s
     rSlowSpeed      : LREAL;    // mm/s
     rTorqueSP       : LREAL;    // Drive torque units = PSI (1:1)
-    rHoldBand       : LREAL := 2.0;     // PSI:  deadband around rTorqueSP — no correction inside SP ± band
+    rHoldBand       : LREAL := 0.4;     // PSI:  deadband around rTorqueSP — no correction inside SP ± band
     tHoldSettle     : TIME := T#400MS;  // Pause after each correction so the torque creep can settle
     rHoldStiffness  : LREAL := 200.0;   // PSI per mm of commanded travel against the part (measured ~200-230)
     rHoldGain       : LREAL := 0.5;     // Fraction of the estimated correction applied per step (< 1 = no overshoot)
     rHoldMaxStep    : LREAL := 0.2;     // mm: largest single correction step
+    rHoldMinStep    : LREAL := 0.003;   // mm: smallest correction step, so a small error is still corrected (keep <= 2 * rHoldBand / stiffness)
     rHoldMaxNet     : LREAL := 3.0;     // mm: max net commanded travel while holding (windup guard => bFault_OverTravel)
     rHoldStepSpeed  : LREAL := 2.0;     // mm/s: speed of each correction step
     rClampedBand    : LREAL := 3.0;     // PSI:  bClamped while |torque| is within rTorqueSP ± band
@@ -203,6 +204,9 @@ CASE nState OF
                 _rStep := LIMIT(-ABS(rHoldMaxStep),
                                 rHoldGain * _rTorqueErr / MAX(1.0, rHoldStiffness),
                                 ABS(rHoldMaxStep));
+                IF ABS(_rStep) < ABS(rHoldMinStep) THEN
+                    _rStep := SEL(_rTorqueErr < 0.0, ABS(rHoldMinStep), -ABS(rHoldMinStep));   // Small error: still move a minimum step
+                END_IF
                 IF _rStep < 0.0 AND rActualPos <= _rApproach THEN
                     _rStep := 0.0;                              // Never ease out past the approach point
                 END_IF

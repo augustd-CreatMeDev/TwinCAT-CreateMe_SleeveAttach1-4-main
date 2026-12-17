@@ -9,6 +9,10 @@
   Trigger C:  HMI Abort Process active  AND  both 2-hand buttons held for 3 s.
   Trigger D:  bExternalTrigger from FB_ProcessArea1 (AUTO mode).  With bSkipClamps
               (end-of-cycle re-home) only the spindle and shirt disc are homed.
+              Without it (the AUTO start / pre-cycle home) the clamps are NOT
+              torque-homed: they only drive to the unclamp position (-120 mm,
+              bCmdClampPark).  Torque homing of the clamps is for the manual /
+              machine / abort-recovery triggers only.
 
   Homing sequence:
     1. Stop all servo axes (bStopMotors) and let them settle for 500 ms.
@@ -49,6 +53,7 @@ VAR_OUTPUT
     bCmdShirtDiscHome   : BOOL;     (* Route to fbHomeShirtDisc.bCmdHome             *)
     bCmdRightClampHome  : BOOL;     (* Route to fbHomeClampRight.bCmdHome            *)
     bCmdLeftClampHome   : BOOL;     (* Route to fbHomeClampLeft.bCmdHome             *)
+    bCmdClampPark       : BOOL;     (* AUTO start: drive both clamps to -120 mm (no torque home) *)
 END_VAR
 VAR
     nState          : INT := 0;
@@ -68,6 +73,7 @@ VAR
     _bAnyFault      : BOOL;
     _bClampsDone    : BOOL;
     _bSkipClamps    : BOOL;         (* Latched at sequence start: clamps are not homed this run *)
+    _bParkClamps    : BOOL;         (* Latched at sequence start: AUTO start — clamps only drive to -120 mm *)
 END_VAR
 VAR CONSTANT
     ST_IDLE         : INT := 0;
@@ -105,6 +111,9 @@ THEN
     (* End-of-cycle re-home keeps the clamps where they are; any operator / machine trigger homes everything *)
     _bSkipClamps := bSkipClamps AND bExternalTrigger
                     AND NOT (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome);
+    (* AUTO start (not the end-of-cycle re-home): no torque homing, the clamps just drive to -120 mm *)
+    _bParkClamps := bExternalTrigger AND NOT bSkipClamps
+                    AND NOT (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome);
     nState  := ST_STOP_AXES;
 END_IF
 
@@ -118,6 +127,7 @@ CASE nState OF
         bCmdShirtDiscHome  := FALSE;
         bCmdRightClampHome := FALSE;
         bCmdLeftClampHome  := FALSE;
+        bCmdClampPark      := FALSE;
         (* Homed status is lost on E-Stop, area disable or an axis fault *)
         IF NOT GVL_IO.bA1_EStop OR NOT GVL_Area1.bAreaEnable OR _bAnyFault THEN
             _bHomed := FALSE;
@@ -136,16 +146,21 @@ CASE nState OF
         bStopMotors        := FALSE;
         bCmdSpindleHome    := GVL_Area1.bMtr_MandrilSpindle_Enable;
         bCmdShirtDiscHome  := GVL_Area1.bMtr_ShirtDisc_Enable;
-        bCmdRightClampHome := GVL_Area1.bMtr_RightClamp_Enable AND NOT _bSkipClamps;
-        bCmdLeftClampHome  := GVL_Area1.bMtr_LeftClamp_Enable  AND NOT _bSkipClamps;
+        bCmdRightClampHome := GVL_Area1.bMtr_RightClamp_Enable AND NOT _bSkipClamps AND NOT _bParkClamps;
+        bCmdLeftClampHome  := GVL_Area1.bMtr_LeftClamp_Enable  AND NOT _bSkipClamps AND NOT _bParkClamps;
+        bCmdClampPark      := _bParkClamps;
         _tonTimeout(IN := FALSE);
         nState := ST_WAIT_AXES;
 
     ST_WAIT_AXES:
         _tonTimeout(IN := TRUE, PT := T#60S);
         _bClampsDone := _bSkipClamps
-                    OR ((NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
-                    AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed));
+                    OR (_bParkClamps
+                        AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
+                        AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome))
+                    OR (NOT _bParkClamps
+                        AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
+                        AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed));
 
         IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault
            OR GVL_Area1.bRightClampHomeFault OR GVL_Area1.bLeftClampHomeFault OR _tonTimeout.Q THEN
@@ -154,6 +169,7 @@ CASE nState OF
             bCmdShirtDiscHome  := FALSE;
             bCmdRightClampHome := FALSE;
             bCmdLeftClampHome  := FALSE;
+            bCmdClampPark      := FALSE;
             bIsHoming          := FALSE;
             _tonTimeout(IN := FALSE);
             nState := ST_IDLE;
@@ -170,6 +186,7 @@ CASE nState OF
         bCmdShirtDiscHome  := FALSE;
         bCmdRightClampHome := FALSE;
         bCmdLeftClampHome  := FALSE;
+        bCmdClampPark      := FALSE;
         _tonTimeout(IN := FALSE);
         _bHomed := TRUE;
         nState  := ST_IDLE;
