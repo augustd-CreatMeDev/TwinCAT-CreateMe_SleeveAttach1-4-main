@@ -38,9 +38,6 @@ IF GVL_Recipe.bCmdNewRecipe_A1 AND NOT bNew_Last_A1 THEN
     GVL_Recipe.arRecipes_A1[nNextSlot].rRightClampHeat        := 0.0;
     GVL_Recipe.arRecipes_A1[nNextSlot].rPressTime             := 0.0;
     GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilSpindleSpeed   := 0.0;
-    GVL_Recipe.arRecipes_A1[nNextSlot].rMandrilIndexDegrees   := 0.0;
-    GVL_Recipe.arRecipes_A1[nNextSlot].rShirtDiscSpeed        := 0.0;
-    GVL_Recipe.arRecipes_A1[nNextSlot].rShirtDiscIndexDegrees := 0.0;
     GVL_Recipe.arRecipes_A1[nNextSlot].rPressureSetpoint      := 0.0;
     GVL_Recipe.arRecipes_A1[nNextSlot].rVacuumLoadingPct      := 0.0;
     GVL_Recipe.arRecipes_A1[nNextSlot].rVacuumAutoPct         := 0.0;
@@ -79,9 +76,6 @@ IF GVL_Recipe.stEditRecipe_A1.sName                  <> GVL_Recipe.arRecipes_A1[
    GVL_Recipe.stEditRecipe_A1.rRightClampHeat        <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rRightClampHeat        OR
    GVL_Recipe.stEditRecipe_A1.rPressTime             <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rPressTime             OR
    GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed   <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilSpindleSpeed   OR
-   GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees   <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rMandrilIndexDegrees   OR
-   GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed        <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rShirtDiscSpeed        OR
-   GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rShirtDiscIndexDegrees OR
    GVL_Recipe.stEditRecipe_A1.rPressureSetpoint      <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rPressureSetpoint      OR
    GVL_Recipe.stEditRecipe_A1.rVacuumLoadingPct      <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rVacuumLoadingPct      OR
    GVL_Recipe.stEditRecipe_A1.rVacuumAutoPct         <> GVL_Recipe.arRecipes_A1[GVL_Recipe.nSelectedRecipe_A1].rVacuumAutoPct

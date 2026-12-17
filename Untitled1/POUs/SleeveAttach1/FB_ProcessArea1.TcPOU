@@ -27,7 +27,8 @@
     ┌──────────────────────────────────────────────────────────────────┐
     │ Clamp loop (3 iterations)                                        │
     │  CLAMP → WAIT_CLAMP (both clamps at the pressure setpoint)       │
-    │  → PRESS_TIME (dwell) → UNCLAMP → WAIT_UNCLAMP (both at 0 mm)    │
+    │  → PRESS_TIME (dwell) → UNCLAMP → WAIT_UNCLAMP (both released)   │
+    │    (released to -10 mm between clamps, -120 mm after the last)   │
     │       │  nClampCount < 3 → ROTATE → WAIT_ROTATE ──┐              │
     │       └───────────────────────────────────────────┘              │
     │  nClampCount = 3 → CYCLE_COMPLETE                                │
@@ -44,7 +45,7 @@
   then slowly positive to the torque setpoint (recipe pressure setpoint) and
   hold it by correction steps; the dwell runs while BOTH clamps report CLAMPED
   (|torque| within SP ± 3 PSI), for rPressTime seconds.  Unclamp returns both to
-  the standby position (-120 mm).  See FB_ClampServo.
+  -10 mm between clamps and to the standby position (-120 mm) after the last one.  See FB_ClampServo.
 
   Rotation: the mandril spindle and the shirt disc step by their recipe index
   degrees at their recipe speeds.
@@ -146,6 +147,7 @@ GVL_Area1.nCurrentStep := nState;
 
 (* ── Reset SM command bits at start of each scan; states set what they need ─ *)
 GVL_Area1.bSM_Clamp              := FALSE;
+GVL_Area1.bSM_ClampReleaseMid    := FALSE;
 GVL_Area1.bSM_Spindle_Step       := FALSE;
 GVL_Area1.bSM_Spindle_Jog        := FALSE;
 GVL_Area1.bSM_ShirtDisc_Step     := FALSE;
@@ -312,24 +314,21 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_FOOT_INDEX — One fixed-distance step of the recipe index degrees on each
-                       axis that has an index and a speed configured.
+       ST_FOOT_INDEX — One fixed-distance index step (rIndexDegrees) of the mandril spindle,
+                       with the shirt disc following it at the same speed and distance.
        ───────────────────────────────────────────────────────────────────── *)
     ST_FOOT_INDEX:
-        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees > 0.0
-                    AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
-        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
-                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees > 0.0
-                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable AND _bSpindleCmd;   (* disc follows the mandril *)
         _bSpindleMoved := FALSE;
         _bDiscMoved    := FALSE;
         IF _bSpindleCmd OR _bDiscCmd THEN
             IF _bSpindleCmd THEN
-                GVL_Area1.rSM_Spindle_StepDist := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees;
+                GVL_Area1.rSM_Spindle_StepDist := GVL_Area1.rIndexDegrees;
                 GVL_Area1.bSM_Spindle_Step     := TRUE;
             END_IF
             IF _bDiscCmd THEN
-                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees;
+                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Area1.rIndexDegrees;
                 GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
             END_IF
             nState := ST_WAIT_FOOT_INDEX;
@@ -364,9 +363,7 @@ CASE nState OF
     ST_SPINDLE_ZERO:
         _bSpindleCmd := GVL_Area1.fbMtr_MandrilSpindle.rActualPosition > 0.5
                     AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
-        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
-                    AND GVL_Area1.fbMtr_ShirtDisc.rActualPosition > 0.5
-                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable AND _bSpindleCmd;   (* disc follows the mandril *)
         _bSpindleMoved := FALSE;
         _bDiscMoved    := FALSE;
         IF _bSpindleCmd THEN
@@ -374,7 +371,7 @@ CASE nState OF
             GVL_Area1.bSM_Spindle_Step     := TRUE;
         END_IF
         IF _bDiscCmd THEN
-            GVL_Area1.rSM_ShirtDisc_StepDist := 360.0 - GVL_Area1.fbMtr_ShirtDisc.rActualPosition;
+            GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Area1.rSM_Spindle_StepDist;
             GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
         END_IF
         IF _bSpindleCmd OR _bDiscCmd THEN
@@ -402,6 +399,7 @@ CASE nState OF
        ───────────────────────────────────────────────────────────────────── *)
     ST_CLAMP:
         GVL_Area1.bSM_Clamp := TRUE;
+        GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _bPressTimeSet := FALSE;
         _tonPressTime(IN := FALSE);
         _tonStep(IN := FALSE);
@@ -413,6 +411,7 @@ CASE nState OF
        ───────────────────────────────────────────────────────────────────── *)
     ST_WAIT_CLAMP:
         GVL_Area1.bSM_Clamp := TRUE;
+        GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _tonStep(IN := TRUE, PT := T#30S);
         IF GVL_Area1.fbClamp_Right.bClamped AND GVL_Area1.fbClamp_Left.bClamped THEN
             (* Sample press time once to avoid mid-press recipe changes *)
@@ -433,6 +432,7 @@ CASE nState OF
        ───────────────────────────────────────────────────────────────────── *)
     ST_PRESS_TIME:
         GVL_Area1.bSM_Clamp := TRUE;
+        GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _tonPressTime(
             IN := GVL_Area1.fbClamp_Right.bClamped AND GVL_Area1.fbClamp_Left.bClamped,
             PT := _tPressDuration);
@@ -442,19 +442,20 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_UNCLAMP — Release: clamps retract to the unclamp position (-120 mm;
-                    bSM_Clamp FALSE).
+       ST_UNCLAMP — Release: clamps retract to -10 mm between clamps, -120 mm after the last (bSM_Clamp FALSE).
        ───────────────────────────────────────────────────────────────────── *)
     ST_UNCLAMP:
+        GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _tonStep(IN := FALSE);
         nState := ST_WAIT_UNCLAMP;
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_WAIT_UNCLAMP — Both clamps back at the unclamp position (-120 mm);
-                         increment counter.
+       ST_WAIT_UNCLAMP — Both clamps at the release point (-10 mm between clamps,
+                         -120 mm after the last); increment counter.
                          → rotate if more clamps are needed; else cycle complete.
        ───────────────────────────────────────────────────────────────────── *)
     ST_WAIT_UNCLAMP:
+        GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
         _tonStep(IN := TRUE, PT := T#30S);
         IF GVL_Area1.fbClamp_Right.bAtRelease AND GVL_Area1.fbClamp_Left.bAtRelease THEN
             _tonStep(IN := FALSE);
@@ -470,23 +471,21 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_ROTATE — Index the mandril spindle and shirt disc by their recipe degrees.
+       ST_ROTATE — Index the mandril spindle and shirt disc together by rIndexDegrees.
        ───────────────────────────────────────────────────────────────────── *)
     ST_ROTATE:
-        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees > 0.0
-                    AND GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
-        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable
-                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees > 0.0
-                    AND GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed > 0.0;
+        GVL_Area1.bSM_ClampReleaseMid := TRUE;   // Another clamp follows — hold the clamps at the between-cycles point
+        _bSpindleCmd := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed > 0.0;
+        _bDiscCmd    := GVL_Area1.bMtr_ShirtDisc_Enable AND _bSpindleCmd;   (* disc follows the mandril *)
         _bSpindleMoved := FALSE;
         _bDiscMoved    := FALSE;
         IF _bSpindleCmd OR _bDiscCmd THEN
             IF _bSpindleCmd THEN
-                GVL_Area1.rSM_Spindle_StepDist := GVL_Recipe.stEditRecipe_A1.rMandrilIndexDegrees;
+                GVL_Area1.rSM_Spindle_StepDist := GVL_Area1.rIndexDegrees;
                 GVL_Area1.bSM_Spindle_Step     := TRUE;   // One-scan pulse — FB_Motor rising edge triggers the step
             END_IF
             IF _bDiscCmd THEN
-                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Recipe.stEditRecipe_A1.rShirtDiscIndexDegrees;
+                GVL_Area1.rSM_ShirtDisc_StepDist := GVL_Area1.rIndexDegrees;
                 GVL_Area1.bSM_ShirtDisc_Step     := TRUE;
             END_IF
             nState := ST_WAIT_ROTATE;
@@ -495,6 +494,7 @@ CASE nState OF
         END_IF
 
     ST_WAIT_ROTATE:
+        GVL_Area1.bSM_ClampReleaseMid := TRUE;
         IF _bIndexDone THEN
             nState := ST_CLAMP;
         END_IF

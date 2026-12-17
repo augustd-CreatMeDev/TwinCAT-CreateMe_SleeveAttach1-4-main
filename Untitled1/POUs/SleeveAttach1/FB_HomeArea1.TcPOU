@@ -13,8 +13,10 @@
   Homing sequence:
     1. Stop all servo axes (bStopMotors) and let them settle for 500 ms.
     2. Home everything at once:
-         Mandril Spindle  — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
-         Shirt Disc       — cam homing   (FB_AxisHome in FB_ObjectMapping_Area1)
+         Mandril Spindle  — modulo homing (FB_RotaryHome in FB_ObjectMapping_Area1):
+                            shortest path to 0°
+         Shirt Disc       — modulo homing (FB_RotaryHome in FB_ObjectMapping_Area1):
+                            shortest path to 0°
          Left / Right Clamp servos — home-to-torque (FB_ClampHome in
                                       FB_ObjectMapping_Area1): jog into the
                                       hard stop, reference the axis, back off to 0 mm.

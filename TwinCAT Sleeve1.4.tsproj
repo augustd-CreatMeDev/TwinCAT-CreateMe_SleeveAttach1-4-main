@@ -1880,14 +1880,15 @@ External Setpoint Generation:
 						</Var>
 					</Vars>
 				</Axis>
-				<Axis Id="3" CreateSymbols="true" AxisType="1">
+				<Axis Id="5" CreateSymbols="true" AxisType="1">
 					<Name>Mandril</Name>
 					<AxisPara>
-						<Velo SlowManual="1" FastManual="10"/>
+						<General UnitName="°" UnitFlags="#x00000004"/>
+						<Velo SlowManual="5" FastManual="50"/>
 						<OtherSettings AllowMotionCmdToSlave="true"/>
 					</AxisPara>
 					<Encoder Name="Enc" EncType="19">
-						<EncPara ScaleFactorNumerator="0.002" MaxCount="#xffffffff"/>
+						<EncPara ScaleFactorNumerator="364.279" ScaleFactorDenominator="65536" MaxCount="#xffffffff"/>
 						<Vars VarGrpType="1">
 							<Name>Inputs</Name>
 							<Var>
@@ -1945,7 +1946,7 @@ External Setpoint Generation:
 						</Vars>
 					</Encoder>
 					<Drive Name="Drive" DrvType="16">
-						<DrvPara MaxCount="#xffffffff">
+						<DrvPara MaxCount="#xffffffff" DriveControlDWord="#x00020000">
 							<Analog TorqueSetpointScale="10" ScaleFactorActTorque="0.1"/>
 							<TimeComp TaskDelayCycles="1"/>
 						</DrvPara>
@@ -2002,7 +2003,7 @@ External Setpoint Generation:
 					</Drive>
 					<Controller Name="Ctrl" CtrType="1">
 						<CtrPara PriorControlFactor="1">
-							<PID PosKp="10"/>
+							<PID PosKp="50"/>
 							<Observer BandWidth="20"/>
 						</CtrPara>
 					</Controller>
@@ -2029,7 +2030,7 @@ External Setpoint Generation:
 						<OtherSettings AllowMotionCmdToSlave="true"/>
 					</AxisPara>
 					<Encoder Name="Enc" EncType="19">
-						<EncPara ScaleFactorNumerator="360" ScaleFactorDenominator="65536" MaxCount="#xffffffff"/>
+						<EncPara ScaleFactorNumerator="360" ScaleFactorDenominator="65536" Inverse="true" MaxCount="#xffffffff"/>
 						<Vars VarGrpType="1">
 							<Name>Inputs</Name>
 							<Var>
@@ -2087,7 +2088,7 @@ External Setpoint Generation:
 						</Vars>
 					</Encoder>
 					<Drive Name="Drive" DrvType="16">
-						<DrvPara MaxCount="#xffffffff" DriveControlDWord="#x00020000">
+						<DrvPara Inverse="true" MaxCount="#xffffffff" DriveControlDWord="#x00020000">
 							<Analog TorqueSetpointScale="10" ScaleFactorActTorque="0.1"/>
 							<TimeComp TaskDelayCycles="1"/>
 						</DrvPara>
@@ -2144,145 +2145,7 @@ External Setpoint Generation:
 					</Drive>
 					<Controller Name="Ctrl" CtrType="1">
 						<CtrPara PriorControlFactor="1">
-							<Observer BandWidth="20"/>
-						</CtrPara>
-					</Controller>
-					<Vars VarGrpType="1" InsertType="1">
-						<Name>Inputs</Name>
-						<Var>
-							<Name>FromPlc</Name>
-							<Type GUID="{96B75FEB-2D84-43BE-A3EC-D9A681F27D52}" Namespace="MC">PLCTONC_AXIS_REF</Type>
-						</Var>
-					</Vars>
-					<Vars VarGrpType="2" InsertType="1">
-						<Name>Outputs</Name>
-						<Var>
-							<Name>ToPlc</Name>
-							<Type GUID="{25521FAA-EA5F-4C7F-8864-BBCCDACD2E98}" Namespace="MC">NCTOPLC_AXIS_REF</Type>
-						</Var>
-					</Vars>
-				</Axis>
-				<Axis Id="5" CreateSymbols="true" AxisType="1">
-					<Name>Axis 5</Name>
-					<AxisPara>
-						<OtherSettings AllowMotionCmdToSlave="true"/>
-					</AxisPara>
-					<Encoder Name="Enc" EncType="19">
-						<EncPara MaxCount="#xffffffff"/>
-						<Vars VarGrpType="1">
-							<Name>Inputs</Name>
-							<Var>
-								<Name>In</Name>
-								<Type GUID="{901C2423-655B-45CE-B7E3-21F174F0F99F}" Namespace="MC">NCENCODERSTRUCT_IN2B</Type>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn1</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn2</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn3</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn4</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn5</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn6</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn7</Name>
-									<Comment><![CDATA[Drive Velocity Actual Value
-]]></Comment>
-								</SubVar>
-							</Var>
-						</Vars>
-						<Vars VarGrpType="2">
-							<Name>Outputs</Name>
-							<Var>
-								<Name>Out</Name>
-								<Type GUID="{9CC50AB2-5D79-4869-A3C2-1FA7761BAFEA}" Namespace="MC">NCENCODERSTRUCT_OUT2</Type>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut1</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut2</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut3</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut4</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut5</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut6</Name>
-								</SubVar>
-							</Var>
-						</Vars>
-					</Encoder>
-					<Drive Name="Drive" DrvType="16">
-						<DrvPara MaxCount="#xffffffff" DriveControlDWord="#x00020000">
-							<Analog TorqueSetpointScale="10" ScaleFactorActTorque="0.1"/>
-							<TimeComp TaskDelayCycles="1"/>
-						</DrvPara>
-						<Vars VarGrpType="1">
-							<Name>Inputs</Name>
-							<Var>
-								<Name>In</Name>
-								<Type GUID="{F95C7C69-0C87-46C4-9559-1285CCA5B23A}" Namespace="MC">NCDRIVESTRUCT_IN2</Type>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn1</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn2</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn3</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn4</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn5</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataIn6</Name>
-								</SubVar>
-							</Var>
-						</Vars>
-						<Vars VarGrpType="2">
-							<Name>Outputs</Name>
-							<Var>
-								<Name>Out</Name>
-								<Type GUID="{644DC4BD-3D15-4DCB-94C7-24F3A5D579AA}" Namespace="MC">NCDRIVESTRUCT_OUT2</Type>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut1</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut2</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut3</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut4</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut5</Name>
-								</SubVar>
-								<SubVar TypeFormatIndex="2">
-									<Name>nDataOut6</Name>
-								</SubVar>
-							</Var>
-						</Vars>
-					</Drive>
-					<Controller Name="Ctrl" CtrType="1">
-						<CtrPara PriorControlFactor="1">
+							<PID PosKp="500"/>
 							<Observer BandWidth="20"/>
 						</CtrPara>
 					</Controller>
@@ -2305,7 +2168,7 @@ External Setpoint Generation:
 		</Motion>
 		<Plc>
 			<Project GUID="{F80566EF-06B2-4A16-85EC-91795439C13F}" Name="Untitled1" PrjFilePath="Untitled1\Untitled1.plcproj" TmcFilePath="Untitled1\Untitled1.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{A5B5FE68-8BAF-54F2-A41A-1E856EA28D27}" TmcPath="Untitled1\Untitled1.tmc">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{25857E39-7280-C263-6743-B0DA42EC8EC2}" TmcPath="Untitled1\Untitled1.tmc">
 					<Name>Untitled1 Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Vars VarGrpType="2" AreaNo="1">
@@ -2399,14 +2262,14 @@ External Setpoint Generation:
 							<Type GUID="{25521FAA-EA5F-4C7F-8864-BBCCDACD2E98}" Namespace="MC">NCTOPLC_AXIS_REF</Type>
 						</Var>
 						<Var>
-							<Name>GVL_IO.bA1_EStop</Name>
-							<Comment><![CDATA[ E-Stop input (NC: FALSE = fault)    ]]></Comment>
-							<Type>BOOL</Type>
-						</Var>
-						<Var>
 							<Name>GVL_IO.nA1_IO_State</Name>
 							<Comment><![CDATA[ EtherCAT slave state word — lower nibble 0x8 = OP ]]></Comment>
 							<Type>WORD</Type>
+						</Var>
+						<Var>
+							<Name>GVL_IO.bA1_EStop</Name>
+							<Comment><![CDATA[ E-Stop input (NC: FALSE = fault)    ]]></Comment>
+							<Type>BOOL</Type>
 						</Var>
 						<Var>
 							<Name>GVL_IO.bA1_2Hand_1</Name>
@@ -2444,14 +2307,14 @@ External Setpoint Generation:
 							<Type>INT</Type>
 						</Var>
 						<Var>
-							<Name>GVL_IO.nA1_Vacuum_SpeedFb_Raw</Name>
-							<Comment><![CDATA[ VFD speed feedback, 0-10 VDC analog in — 32767 = 10 V = 60 Hz = 100 % ]]></Comment>
-							<Type>INT</Type>
-						</Var>
-						<Var>
 							<Name>GVL_IO.bA1_Mandil_HomeIn</Name>
 							<Comment><![CDATA[ Mandril spindle home switch input ]]></Comment>
 							<Type>BOOL</Type>
+						</Var>
+						<Var>
+							<Name>GVL_IO.nA1_Vacuum_SpeedFb_Raw</Name>
+							<Comment><![CDATA[ VFD speed feedback, 0-10 VDC analog in — 32767 = 10 V = 60 Hz = 100 % ]]></Comment>
+							<Type>INT</Type>
 						</Var>
 						<Var>
 							<Name>GVL_IO.bA1_ShirtDisc_HomeIn</Name>
@@ -5857,8 +5720,8 @@ Bit 8 - 15 : reserved]]></Comment>
 						<EtherCAT CycleMBoxPollingTime="0" VendorId="#x00000002" ProductCode="#x23333050" InfoDataState="false" MaxSlotCount="256" MaxSlotGroupCount="1" SlotPdoIncrement="1" SlotIndexIncrement="16" Type="EL9011 End Terminal" Desc="EL9011" PortABoxInfo="#x01000008"/>
 					</Box>
 				</Box>
-				<Box Id="9" BoxType="9099" BoxFlags="#x00000020">
-					<Name>Box 9 (C5-E-1-21)</Name>
+				<Box Id="11" BoxType="9099" BoxFlags="#x00000020">
+					<Name>Box 10 (C5-E-1-21)</Name>
 					<ImageId>1007</ImageId>
 					<EtherCAT SlaveType="2" PdiType="#x0605" MboxDataLinkLayer="true" StateMBoxPolling="true" UnsupportedFrmw="true" CycleMBoxPollingTime="0" CoeType="13" FoeType="1" VendorId="#x0000026c" ProductCode="#x0000004e" RevisionNo="#x0a430000" InfoDataAddr="true" InfoDataSoeDS401="true" TimeoutMailbox2="5000" PortPhys="17" MaxSlotCount="256" MaxSlotGroupCount="1" SlotPdoIncrement="1" SlotIndexIncrement="16" Type="C5-E-x-21 EtherCAT Drive (CoE)" Desc="C5-E-1-21" PortABoxInfo="#x02000001">
 						<SyncMan>001080002600010001000000000000008000001026010000</SyncMan>
@@ -5924,10 +5787,10 @@ Bit 8 - 15 : reserved]]></Comment>
 						<CoeProfile ProfileNo="131474"/>
 					</EtherCAT>
 				</Box>
-				<Box Id="11" BoxType="9099" BoxFlags="#x00000020">
-					<Name>Box 11 (C5-E-1-21)</Name>
+				<Box Id="9" BoxType="9099" BoxFlags="#x00000020">
+					<Name>Box 9 (C5-E-1-21)</Name>
 					<ImageId>1007</ImageId>
-					<EtherCAT SlaveType="2" PdiType="#x0605" MboxDataLinkLayer="true" StateMBoxPolling="true" UnsupportedFrmw="true" CycleMBoxPollingTime="0" CoeType="13" FoeType="1" VendorId="#x0000026c" ProductCode="#x0000004e" RevisionNo="#x0a430000" InfoDataAddr="true" InfoDataSoeDS401="true" TimeoutMailbox2="5000" PortPhys="17" MaxSlotCount="256" MaxSlotGroupCount="1" SlotPdoIncrement="1" SlotIndexIncrement="16" Type="C5-E-x-21 EtherCAT Drive (CoE)" Desc="C5-E-1-21" PortABoxInfo="#x01000009">
+					<EtherCAT SlaveType="2" PdiType="#x0605" MboxDataLinkLayer="true" StateMBoxPolling="true" UnsupportedFrmw="true" CycleMBoxPollingTime="0" CoeType="13" FoeType="1" VendorId="#x0000026c" ProductCode="#x0000004e" RevisionNo="#x0a430000" InfoDataAddr="true" InfoDataSoeDS401="true" TimeoutMailbox2="5000" PortPhys="17" MaxSlotCount="256" MaxSlotGroupCount="1" SlotPdoIncrement="1" SlotIndexIncrement="16" Type="C5-E-x-21 EtherCAT Drive (CoE)" Desc="C5-E-1-21" PortABoxInfo="#x0100000b">
 						<SyncMan>001080002600010001000000000000008000001026010000</SyncMan>
 						<SyncMan>801080002200010002000000000000008000801022010000</SyncMan>
 						<SyncMan>00110b002400010003000000000000000000001124010000</SyncMan>
@@ -6035,8 +5898,8 @@ Bit 8 - 15 : reserved]]></Comment>
 				<Link VarA="Enc^Inputs^In^nState4" VarB="WcState^WcState"/>
 			</OwnerB>
 		</OwnerA>
-		<OwnerA Name="TINC^NC-Task 1 SAF^Axes^Axis 5">
-			<OwnerB Name="TIID^Device 1 (EtherCAT)^Box 11 (C5-E-1-21)">
+		<OwnerA Name="TINC^NC-Task 1 SAF^Axes^Disc">
+			<OwnerB Name="TIID^Device 1 (EtherCAT)^Box 9 (C5-E-1-21)">
 				<Link VarA="Drive^Inputs^In^nState1" VarB="Transmit PDO 1 Mapping Parameter^Statusword"/>
 				<Link VarA="Drive^Inputs^In^nState2" VarB="Transmit PDO 1 Mapping Parameter^Statusword" Size="8" OffsB="8"/>
 				<Link VarA="Drive^Inputs^In^nState4" VarB="WcState^InputToggle" Size="1" OffsA="1"/>
@@ -6051,8 +5914,8 @@ Bit 8 - 15 : reserved]]></Comment>
 				<Link VarA="Enc^Inputs^In^nState4" VarB="WcState^WcState"/>
 			</OwnerB>
 		</OwnerA>
-		<OwnerA Name="TINC^NC-Task 1 SAF^Axes^Disc">
-			<OwnerB Name="TIID^Device 1 (EtherCAT)^Box 9 (C5-E-1-21)">
+		<OwnerA Name="TINC^NC-Task 1 SAF^Axes^Mandril">
+			<OwnerB Name="TIID^Device 1 (EtherCAT)^Box 10 (C5-E-1-21)">
 				<Link VarA="Drive^Inputs^In^nState1" VarB="Transmit PDO 1 Mapping Parameter^Statusword"/>
 				<Link VarA="Drive^Inputs^In^nState2" VarB="Transmit PDO 1 Mapping Parameter^Statusword" Size="8" OffsB="8"/>
 				<Link VarA="Drive^Inputs^In^nState4" VarB="WcState^InputToggle" Size="1" OffsA="1"/>
@@ -6074,8 +5937,14 @@ Bit 8 - 15 : reserved]]></Comment>
 			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 2 (EL1809)">
 				<Link VarA="PlcTask Inputs^GVL_IO.bA1_EStop" VarB="Channel 1^Input"/>
 			</OwnerB>
+			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 3 (EL2809)">
+				<Link VarA="PlcTask Outputs^GVL_IO.bA1_Vacuum_Out" VarB="Channel 6^Output"/>
+			</OwnerB>
 			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 4 (EL3064)">
 				<Link VarA="PlcTask Inputs^GVL_IO.nA1_HtrMandril_Temp_Raw" VarB="AI Standard Channel 1^Value"/>
+			</OwnerB>
+			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 5 (EL4004)">
+				<Link VarA="PlcTask Outputs^GVL_IO.nA1_Vacuum_SpeedCmd_Raw" VarB="AO Outputs Channel 1^Analog output"/>
 			</OwnerB>
 			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 6 (EL3314)">
 				<Link VarA="PlcTask Inputs^GVL_IO.nA1_HtrLeftClamp_Temp_Raw" VarB="TC Inputs Channel 2^Value"/>

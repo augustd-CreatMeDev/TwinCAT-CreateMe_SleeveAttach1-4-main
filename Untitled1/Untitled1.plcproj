@@ -88,7 +88,7 @@
     <Compile Include="POUs\Objects\FB_Motor.TcPOU">
       <SubType>Code</SubType>
     </Compile>
-    <Compile Include="POUs\Objects\FB_AxisHome.TcPOU">
+    <Compile Include="POUs\Objects\FB_RotaryHome.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="POUs\Objects\FB_ClampServo.TcPOU">

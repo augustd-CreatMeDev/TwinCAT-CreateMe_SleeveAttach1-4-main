@@ -105,7 +105,7 @@ VAR_GLOBAL
     rMtr_MandrilSpindle_HMI_TargetPos : LREAL;  // Absolute target (degrees)
     rMtr_MandrilSpindle_StepDeg     : REAL := 90.0;     // Step increment (degrees)
     rMtr_MandrilSpindle_Feedrate    : REAL := 60.0;     // Manual jog / step / move speed (degrees/s); AUTO uses the recipe speed
-    rMtr_MandrilSpindle_UnitsPerRev : LREAL := 440.2957; // Encoder units per 360° — must match NC axis scaling
+    rMtr_MandrilSpindle_UnitsPerRev : LREAL := 360.0; // Axis units per 360° — must match NC axis scaling (360 / 65536)
 
     // HMI manual motion commands — Shirt Disc (mirrors the Mandril Spindle)
     bMtr_ShirtDisc_HMI_Run          : BOOL;
@@ -148,20 +148,18 @@ VAR_GLOBAL
     // ================================================================
     bCmdAbortProcess    : BOOL;                 // HMI → PLC: abort current process cycle (confirmed with 2-hand hold)
     bIsHoming           : BOOL;                 // PLC → HMI: homing sequence is active
-    bSpindleHomed       : BOOL;                 // PLC: cam homing done — mandril spindle at reference
-    bSpindleHomeFault   : BOOL;                 // PLC: cam homing failed — mandril spindle
-    bShirtDiscHomed     : BOOL;                 // PLC: cam homing done — shirt disc at reference
-    bShirtDiscHomeFault : BOOL;                 // PLC: cam homing failed — shirt disc
+    bSpindleHomed       : BOOL;                 // PLC: homing done — mandril spindle at 0°
+    bSpindleHomeFault   : BOOL;                 // PLC: homing failed — mandril spindle
+    bShirtDiscHomed     : BOOL;                 // PLC: homing done — shirt disc at 0°
+    bShirtDiscHomeFault : BOOL;                 // PLC: homing failed — shirt disc
     bRightClampHomed    : BOOL;                 // PLC: torque homing done — right clamp at working zero
     bRightClampHomeFault : BOOL;                // PLC: torque homing failed — right clamp
     bLeftClampHomed     : BOOL;                 // PLC: torque homing done — left clamp at working zero
     bLeftClampHomeFault : BOOL;                 // PLC: torque homing failed — left clamp
     nRightClampHomeState : INT;                 // PLC: fbHomeClampRight.nState (commissioning diagnostics)
     nLeftClampHomeState  : INT;                 // PLC: fbHomeClampLeft.nState  (commissioning diagnostics)
-    rSpindleHomeOffset  : LREAL := -40.0;       // Encoder units: distance from cam to working zero (post-home offset move)
-    rSpindleHomeFeedrate : LREAL := 73.38;      // Homing approach speed (~10 RPM at 440.3 u/rev)
-    rShirtDiscHomeOffset : LREAL := 0.0;        // Encoder units: distance from cam to working zero
-    rShirtDiscHomeFeedrate : LREAL := 60.0;     // Homing approach speed (~10 RPM at 360 u/rev)
+    rSpindleHomeFeedrate : LREAL := 60.0;       // Homing move speed (°/s) — shortest path to 0°
+    rShirtDiscHomeFeedrate : LREAL := 60.0;     // Homing move speed (°/s) — shortest path to 0°
 
     // Homing state machine — called by FB_ProcessArea1 every scan
     fbHomeArea1         : FB_HomeArea1;
@@ -179,6 +177,7 @@ VAR_GLOBAL
     bSM_Buzzer              : BOOL;     // SM → buzzer
     rSM_HtrMandril_SP       : REAL;     // SM → mandril heater active setpoint (Load or Bond)
     bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (standby)
+    bSM_ClampReleaseMid     : BOOL;     // SM → both clamps: TRUE = unclamp only to rClamp_CycleReleasePos (more clamp cycles follow)
 
     // HMI clamp / unclamp (levels, honoured only in manual mode)
     bClamp_HMI_Clamp        : BOOL;     // HMI: clamp both servos (approach point, then slow to the recipe pressure setpoint)
@@ -245,6 +244,7 @@ VAR_GLOBAL CONSTANT
     rClamp_OverTravel        : REAL := 2.0;     // mm   — travel allowed PAST home (0) while closing before an over-travel fault
     rClamp_TorquePerPressure : REAL := 1.0;     // Drive torque units per PSI — 1:1
     rClamp_UnclampPos        : REAL := -120.0;  // mm   — unclamp / standby position (open); keep = -rClamp_HomeOffset_*
+    rClamp_CycleReleasePos   : REAL := -10.0;   // mm   — release point between clamp cycles (AUTO)
     rClamp_PosTolerance      : REAL := 0.5;     // mm   — "at position" band
 
     // ── Pressure hold (AT_PRESSURE) ─────────────────────────────────
@@ -272,6 +272,11 @@ VAR_GLOBAL CONSTANT
     rClamp_HomeMaxTravel     : REAL := 160.0;   // mm   — max search travel before homing faults (must exceed the standby distance)
     rClamp_HomeOffset_Right  : REAL := 120.0;   // mm   — RIGHT clamp jog-back after zeroing (= |rClamp_UnclampPos|)
     rClamp_HomeOffset_Left   : REAL := 120.0;   // mm   — LEFT clamp jog-back after zeroing (= |rClamp_UnclampPos|)
+
+    // ── Rotary indexing (AUTO) ──────────────────────────────────────
+    // Mandril spindle and shirt disc index together by this fixed angle at the
+    // mandril recipe speed.
+    rIndexDegrees            : REAL := 60.0;    // deg  — index rotation per step
 END_VAR
 ]]></Declaration>
   </GVL>

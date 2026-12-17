@@ -39,8 +39,7 @@ export const RECIPE_EDIT_FIELDS = [
   'sName', 'sSize', 'sMaterial', 'sColor',
   'rMandrilLoadHeat', 'rMandrilBondHeat',
   'rLeftClampHeat', 'rRightClampHeat', 'rPressTime',
-  'rMandrilSpindleSpeed', 'rMandrilIndexDegrees',
-  'rShirtDiscSpeed', 'rShirtDiscIndexDegrees',
+  'rMandrilSpindleSpeed',
   'rPressureSetpoint',
   'rVacuumLoadingPct', 'rVacuumAutoPct',
 ] as const;

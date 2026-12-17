@@ -29,9 +29,9 @@
   (>= -rPosTolerance) — the clamp never drives to the closed end at rapid speed.
   Unclamp (bCmd_Clamp = FALSE, from any clamp state):
     stop, then MC_MoveAbsolute back to the RELEASE point at rRapidSpeed:
-      bReturnToApproach = FALSE → rUnclampPos (standby position, -120 mm)
-      bReturnToApproach = TRUE  → rApproachPos
-  bCmd_Return (level) also sends an idle, displaced clamp back to rUnclampPos.
+      bReleaseInCycle = FALSE → rUnclampPos (standby position, -120 mm)
+      bReleaseInCycle = TRUE  → rCycleReleasePos (between clamp cycles, -10 mm)
+  bCmd_Return (level) also sends an idle, displaced clamp back to that same release point.
   Torque is only evaluated during the SLOW approach and the pressure hold —
   the rapid traverse ignores it completely.
 
@@ -40,7 +40,7 @@
     rCmd_Velocity                → FB_Motor.rCmd_Velocity
     rFeedrate                    → FB_Motor.rManualFeedrate
     bActive                      → forces the motor to AUTO while a sequence runs
-    bReturnToApproach            → (not wired: every unclamp releases to rUnclampPos)
+    bReleaseInCycle              → GVL_Area1.bSM_ClampReleaseMid (FB_ProcessArea1)
 ================================================================================
 *)
 FUNCTION_BLOCK FB_ClampServo
@@ -48,11 +48,12 @@ VAR_INPUT
     bEnable         : BOOL;
     bCmd_Clamp      : BOOL;     // Level: TRUE = clamp, FALSE = unclamp
     bCmd_Return     : BOOL;     // Level: return an idle, displaced clamp to rUnclampPos
-    bReturnToApproach : BOOL;   // TRUE: unclamp releases to rApproachPos, not rUnclampPos
+    bReleaseInCycle : BOOL;     // TRUE: unclamp releases to rCycleReleasePos, not rUnclampPos
     bStop           : BOOL;     // TRUE: start no new motion (area homing stop)
     bResetFault     : BOOL;     // Rising edge: clear over-travel fault
     rApproachPos    : LREAL;    // mm (<= 0): end of the rapid move / start of the slow approach
     rUnclampPos     : LREAL := -120.0;  // mm (<= 0): unclamp / standby position
+    rCycleReleasePos : LREAL := -10.0;  // mm (<= 0): release point between clamp cycles
     rRapidSpeed     : LREAL;    // mm/s
     rSlowSpeed      : LREAL;    // mm/s
     rTorqueSP       : LREAL;    // Drive torque units = PSI (1:1)
@@ -81,7 +82,7 @@ VAR_OUTPUT
     rFeedrate       : LREAL;
     bActive         : BOOL;     // A sequence is running or clamp is commanded
     bAtHome         : BOOL;     // At rUnclampPos and stopped
-    bAtRelease      : BOOL;     // At the unclamp release point (home, or approach in-cycle) and stopped
+    bAtRelease      : BOOL;     // At the unclamp release point (standby, or the between-cycles point) and stopped
     bAtPressure     : BOOL;     // In the pressure-hold state (modulating)
     bClamped        : BOOL;     // CLAMPED: holding and |torque| within rTorqueSP ± rClampedBand — used by the AUTO cycle
     bBusy           : BOOL;     // Moving (rapid, slow or return)
@@ -102,7 +103,8 @@ VAR
     _bPulse         : BOOL;
     _rApproach      : LREAL;    // rApproachPos clamped to <= 0
     _rUnclamp       : LREAL;    // rUnclampPos clamped to <= 0
-    _rRelTarget     : LREAL;    // Unclamp release target (_rUnclamp or _rApproach)
+    _rCycleRelease  : LREAL;    // rCycleReleasePos clamped to <= 0
+    _rRelTarget     : LREAL;    // Unclamp release target (_rUnclamp or _rCycleRelease)
 END_VAR
 VAR CONSTANT
     ST_HOME         : INT := 0;
@@ -123,7 +125,8 @@ rCmd_Velocity := 0.0;
 // Convention guards: no target is ever greater than 0 (the closed end)
 _rApproach  := MIN(0.0, rApproachPos);
 _rUnclamp   := MIN(0.0, rUnclampPos);
-_rRelTarget := SEL(bReturnToApproach, _rUnclamp, _rApproach);
+_rCycleRelease := MIN(0.0, rCycleReleasePos);
+_rRelTarget := SEL(bReleaseInCycle, _rUnclamp, _rCycleRelease);
 
 IF NOT bEnable OR bMotorFault THEN
     nState := ST_HOME;
@@ -147,8 +150,8 @@ CASE nState OF
                         nState        := ST_RAPID;
                     END_IF
                 END_IF
-            ELSIF bCmd_Return AND ABS(rActualPos - _rUnclamp) > rPosTolerance THEN
-                rCmd_Position := _rUnclamp;
+            ELSIF bCmd_Return AND ABS(rActualPos - _rRelTarget) > rPosTolerance THEN
+                rCmd_Position := _rRelTarget;
                 _bPulse       := TRUE;
                 nState        := ST_RETURN;
             END_IF

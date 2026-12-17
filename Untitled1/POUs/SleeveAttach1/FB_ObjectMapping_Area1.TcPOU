@@ -23,12 +23,12 @@ END_VAR
 VAR
     bSafe                 : BOOL;               // bAreaEnable AND E-Stop healthy (NC: FALSE = E-Stop tripped)
     bMtrForceAuto         : BOOL;               // Motors are driven by the SM / homing, not by the HMI
-    fbHomeSpindle         : FB_AxisHome;        // Mandril spindle cam homing
-    fbHomeShirtDisc       : FB_AxisHome;        // Shirt disc cam homing
+    fbHomeSpindle         : FB_RotaryHome;      // Mandril spindle: shortest path to 0°
+    fbHomeShirtDisc       : FB_RotaryHome;      // Shirt disc: shortest path to 0°
     fbHomeClampRight      : FB_ClampHome;       // Right clamp home-to-torque homing
     fbHomeClampLeft       : FB_ClampHome;       // Left clamp home-to-torque homing
     _rSpindleSpeedUps     : LREAL;              // Recipe spindle speed in encoder units/s
-    _rShirtDiscSpeedUps   : LREAL;              // Recipe shirt disc speed in encoder units/s
+    _rShirtDiscSpeedUps   : LREAL;              // Linked to the mandril recipe speed, in shirt disc units/s
     _bClampCmd            : BOOL;               // Clamp command (process or HMI)
     _bClampReturn         : BOOL;               // Return idle clamps to the standby position
     _rTorqueSP            : LREAL;              // Clamp torque setpoint (pressure setpoint x scale)
@@ -105,13 +105,12 @@ GVL_IO.bA1_HtrLeftClamp_SSR  := GVL_Area1.fbHtr_LeftClamp.bOut_Heater;
 GVL_IO.bA1_HtrRightClamp_SSR := GVL_Area1.fbHtr_RightClamp.bOut_Heater;
 
 // ============================================================================
-// ROTARY AXIS HOMING (cam switch) — Mandril Spindle and Shirt Disc
+// ROTARY AXIS HOMING (modulo, shortest path to 0°) — Mandril Spindle and Shirt Disc
 // ============================================================================
 fbHomeSpindle(
     Axis          := GVL_Area1.AxisRef_MandrilSpindle,
     bCmdHome      := GVL_Area1.fbHomeArea1.bCmdSpindleHome,
-    bCamIn        := GVL_IO.bA1_Mandil_HomeIn,
-    rHomeOffset   := GVL_Area1.rSpindleHomeOffset,
+    rUnitsPerRev  := GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev,
     rHomeFeedrate := GVL_Area1.rSpindleHomeFeedrate);
 GVL_Area1.bSpindleHomed     := fbHomeSpindle.bHomed;
 GVL_Area1.bSpindleHomeFault := fbHomeSpindle.bFault;
@@ -119,8 +118,7 @@ GVL_Area1.bSpindleHomeFault := fbHomeSpindle.bFault;
 fbHomeShirtDisc(
     Axis          := GVL_Area1.AxisRef_ShirtDisc,
     bCmdHome      := GVL_Area1.fbHomeArea1.bCmdShirtDiscHome,
-    bCamIn        := GVL_IO.bA1_ShirtDisc_HomeIn,
-    rHomeOffset   := GVL_Area1.rShirtDiscHomeOffset,
+    rUnitsPerRev  := GVL_Area1.rMtr_ShirtDisc_UnitsPerRev,
     rHomeFeedrate := GVL_Area1.rShirtDiscHomeFeedrate);
 GVL_Area1.bShirtDiscHomed     := fbHomeShirtDisc.bHomed;
 GVL_Area1.bShirtDiscHomeFault := fbHomeShirtDisc.bFault;
@@ -180,9 +178,11 @@ END_IF
 // MOTORS
 // ============================================================================
 
-// Recipe RPM → encoder units/s
-_rSpindleSpeedUps   := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed * GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev / 60.0;
-_rShirtDiscSpeedUps := GVL_Recipe.stEditRecipe_A1.rShirtDiscSpeed      * GVL_Area1.rMtr_ShirtDisc_UnitsPerRev      / 60.0;
+// Recipe speed (°/s, same units as the motor card feedrate) → axis units/s.  In AUTO the shirt disc is
+// linked to the mandril spindle: it uses the mandril recipe speed (same degrees/s) and the same step
+// distance, so both start together and arrive together.
+_rSpindleSpeedUps   := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed * GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev / 360.0;
+_rShirtDiscSpeedUps := GVL_Recipe.stEditRecipe_A1.rMandrilSpindleSpeed * GVL_Area1.rMtr_ShirtDisc_UnitsPerRev      / 360.0;
 
 // ── Mandril Spindle ──────────────────────────────────────────────────────────
 GVL_Area1.fbMtr_MandrilSpindle(
@@ -195,10 +195,7 @@ GVL_Area1.fbMtr_MandrilSpindle(
     bCmd_Run        := FALSE,                  // Spindle never runs continuously in AUTO — step / jog only
     bCmd_Step       := GVL_Area1.bSM_Spindle_Step,
     rCmd_StepDistance := GVL_Area1.rSM_Spindle_StepDist,
-    // Homing approach uses the slow home feedrate so the cam window is never missed between PLC scans.
-    rCmd_Velocity   := SEL(fbHomeSpindle.bApproach,
-                           SEL(GVL_Area1.bSM_Spindle_Jog, 0.0, _rSpindleSpeedUps),
-                           ABS(GVL_Area1.rSpindleHomeFeedrate)),
+    rCmd_Velocity   := SEL(GVL_Area1.bSM_Spindle_Jog, 0.0, _rSpindleSpeedUps),
     // Manual jog / step / move use the HMI feedrate (deg/s → encoder units/s); AUTO, cycle and homing use the recipe speed.
     rManualFeedrate := SEL(bMtrForceAuto,
                            LIMIT(0.1, GVL_Area1.rMtr_MandrilSpindle_Feedrate, 360.0) * GVL_Area1.rMtr_MandrilSpindle_UnitsPerRev / 360.0,
@@ -212,7 +209,6 @@ GVL_Area1.fbMtr_MandrilSpindle(
     bHMI_StepNeg    := GVL_Area1.bMtr_MandrilSpindle_HMI_StepNeg,
     bHMI_MoveAbs    := GVL_Area1.bMtr_MandrilSpindle_HMI_MoveAbs,
     rHMI_TargetPos  := GVL_Area1.rMtr_MandrilSpindle_HMI_TargetPos,
-    bForceZeroPosition := fbHomeSpindle.bForceZero,
     bResetFault     := bResetFaults);
 GVL_IO.bA1_Mtr_Disable := NOT GVL_Area1.fbMtr_MandrilSpindle.bAxisPowered;
 
@@ -227,9 +223,7 @@ GVL_Area1.fbMtr_ShirtDisc(
     bCmd_Run        := FALSE,
     bCmd_Step       := GVL_Area1.bSM_ShirtDisc_Step,
     rCmd_StepDistance := GVL_Area1.rSM_ShirtDisc_StepDist,
-    rCmd_Velocity   := SEL(fbHomeShirtDisc.bApproach,
-                           SEL(GVL_Area1.bSM_ShirtDisc_Jog, 0.0, _rShirtDiscSpeedUps),
-                           ABS(GVL_Area1.rShirtDiscHomeFeedrate)),
+    rCmd_Velocity   := SEL(GVL_Area1.bSM_ShirtDisc_Jog, 0.0, _rShirtDiscSpeedUps),
     // Manual jog / step / move use the HMI feedrate (deg/s → encoder units/s); AUTO, cycle and homing use the recipe speed.
     rManualFeedrate := SEL(bMtrForceAuto,
                            LIMIT(0.1, GVL_Area1.rMtr_ShirtDisc_Feedrate, 360.0) * GVL_Area1.rMtr_ShirtDisc_UnitsPerRev / 360.0,
@@ -243,7 +237,6 @@ GVL_Area1.fbMtr_ShirtDisc(
     bHMI_StepNeg    := GVL_Area1.bMtr_ShirtDisc_HMI_StepNeg,
     bHMI_MoveAbs    := GVL_Area1.bMtr_ShirtDisc_HMI_MoveAbs,
     rHMI_TargetPos  := GVL_Area1.rMtr_ShirtDisc_HMI_TargetPos,
-    bForceZeroPosition := fbHomeShirtDisc.bForceZero,
     bResetFault     := bResetFaults);
 
 // ── Right Clamp servo (linear — rUnitsPerRev = 0 keeps all values in user units) ──
@@ -270,6 +263,8 @@ GVL_Area1.fbClamp_Right(
     bResetFault     := bResetFaults,
     rApproachPos    := GVL_Area1.rClamp_ApproachPos,
     rUnclampPos     := GVL_Area1.rClamp_UnclampPos,
+    rCycleReleasePos := GVL_Area1.rClamp_CycleReleasePos,
+    bReleaseInCycle := GVL_Area1.bSM_ClampReleaseMid,
     rRapidSpeed     := GVL_Area1.rClamp_RapidSpeed,
     rSlowSpeed      := GVL_Area1.rClamp_SlowSpeed,
     rTorqueSP       := _rTorqueSP,
@@ -297,6 +292,8 @@ GVL_Area1.fbClamp_Left(
     bResetFault     := bResetFaults,
     rApproachPos    := GVL_Area1.rClamp_ApproachPos,
     rUnclampPos     := GVL_Area1.rClamp_UnclampPos,
+    rCycleReleasePos := GVL_Area1.rClamp_CycleReleasePos,
+    bReleaseInCycle := GVL_Area1.bSM_ClampReleaseMid,
     rRapidSpeed     := GVL_Area1.rClamp_RapidSpeed,
     rSlowSpeed      := GVL_Area1.rClamp_SlowSpeed,
     rTorqueSP       := _rTorqueSP,
@@ -399,8 +396,9 @@ IF GVL_Area1.fbMtr_LeftClamp.eState = E_MotorState.DISABLED THEN
 END_IF
 
 // ── Vacuum Motor (VFD) ───────────────────────────────────────────────────────
-// ON in AUTO during a cycle; OFF during inactivity and homing.
-// AUTO speed: loading % while the safety door is open, auto % once it is closed.
+// ON in AUTO during a cycle; OFF during inactivity, and during homing outside AUTO (stays ON when homing in AUTO).
+// AUTO speed: auto % only while a cycle is running with the safety door closed (and before it completes);
+// loading % in every other AUTO state (door open, door closed but no cycle started, cycle complete).
 GVL_Area1.fbMtr_Vacuum(
     Axis            := GVL_Area1.AxisRef_Vacuum,
     bEnable         := bSafe AND GVL_Area1.bMtr_Vacuum_Enable,
@@ -408,8 +406,8 @@ GVL_Area1.fbMtr_Vacuum(
     eOpMode         := GVL_Area1.eMtr_Vacuum_OpMode,
     bForceAuto      := bMtrForceAuto,
     bCmd_Run        := bForceAuto AND NOT bInactivity,
-    bCmd_Stop       := bIsHoming OR bInactivity,
-    rCmd_Speed      := SEL(GVL_IO.bA1_SafetyDoor,
+    bCmd_Stop       := (bIsHoming AND NOT bForceAuto) OR bInactivity,
+    rCmd_Speed      := SEL(GVL_IO.bA1_SafetyDoor AND bCycleRunning AND NOT GVL_Area1.bCycleComplete,
                            GVL_Recipe.stEditRecipe_A1.rVacuumLoadingPct,
                            GVL_Recipe.stEditRecipe_A1.rVacuumAutoPct),
     rHMI_Speed      := GVL_Area1.rMtr_Vacuum_HMI_Speed,

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_RotaryHome" Id="{b3d5e7f9-2a4c-4e6b-8d1f-3a5c7e9b1d2f}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_RotaryHome  —  Modulo rotary axis homing: shortest path to 0
+================================================================================
+  Used by the Mandril Spindle and the Shirt Disc.  Pass the same AXIS_REF that
+  is given to the matching FB_Motor.
+
+  Home position is 0° (the NC axis zero).  Sequence (runs while bCmdHome = TRUE):
+    1 MOVE      : The current position is reduced to one revolution (0..rUnitsPerRev)
+                  and MC_MoveRelative drives the axis the shortest way to the nearest 0,
+                  e.g. at 350° it travels -10°, at 10° it travels -10°, at 190° it travels +170°.
+                  An axis already within rTolerance of 0 does not move.
+    2 DONE_WAIT : bHomed = TRUE until bCmdHome is released.
+    3 FAULT_WAIT: bFault = TRUE until bCmdHome is released.
+  Works on a modulo or a non-modulo NC axis (the move is relative).
+================================================================================
+*)
+FUNCTION_BLOCK FB_RotaryHome
+VAR_IN_OUT
+    Axis            : AXIS_REF;
+END_VAR
+VAR_INPUT
+    bCmdHome        : BOOL;                 // Level: run the homing move
+    rUnitsPerRev    : LREAL := 360.0;       // Axis units per full revolution (360 for a degree axis)
+    rHomeFeedrate   : LREAL := 60.0;        // Homing speed (axis units/s)
+    rAcceleration   : LREAL := 1000.0;      // Axis units/s²
+    rDeceleration   : LREAL := 1000.0;      // Axis units/s²
+    rTolerance      : LREAL := 0.05;        // Axis units: already at 0 inside this window
+END_VAR
+VAR_OUTPUT
+    bHomed          : BOOL;                 // TRUE once the axis is at 0
+    bFault          : BOOL;                 // MC_MoveRelative error / abort, or bad scaling
+    nState          : INT;                  // 0=IDLE 1=MOVE 5=DONE_WAIT 6=FAULT_WAIT
+END_VAR
+VAR
+    _mcMove         : MC_MoveRelative;
+    _rPos           : LREAL;                // Position reduced to 0..rUnitsPerRev
+    _rDelta         : LREAL;                // Signed shortest distance to 0
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[CASE nState OF
+    0:
+        bHomed := FALSE;
+        IF bCmdHome THEN
+            bFault := FALSE;
+            IF rUnitsPerRev <= 0.0 THEN
+                bFault := TRUE; nState := 6;
+            ELSE
+                _rPos := Axis.NcToPlc.ActPos - (TRUNC(Axis.NcToPlc.ActPos / rUnitsPerRev) * rUnitsPerRev);
+                IF _rPos < 0.0 THEN _rPos := _rPos + rUnitsPerRev; END_IF
+                // More than half a turn from 0 → shorter to continue forward to the next 0
+                _rDelta := SEL(_rPos > rUnitsPerRev / 2.0, -_rPos, rUnitsPerRev - _rPos);
+                IF ABS(_rDelta) <= rTolerance THEN
+                    nState := 5;
+                ELSE
+                    nState := 1;
+                END_IF
+            END_IF
+        END_IF
+
+    1:
+        IF NOT bCmdHome THEN
+            nState := 0;
+        ELSIF _mcMove.Done THEN
+            nState := 5;
+        ELSIF _mcMove.Error OR _mcMove.CommandAborted THEN
+            bFault := TRUE; nState := 6;
+        END_IF
+
+    5:  // Hold bHomed until the caller has seen it and released bCmdHome
+        bHomed := TRUE;
+        IF NOT bCmdHome THEN
+            nState := 0;
+        END_IF
+
+    6:  // Hold bFault until the caller releases bCmdHome
+        IF NOT bCmdHome THEN
+            nState := 0;
+        END_IF
+END_CASE
+
+// Execute rises on state entry and falls on state exit
+_mcMove(
+    Axis         := Axis,
+    Execute      := (nState = 1),
+    Distance     := _rDelta,
+    Velocity     := MAX(0.001, ABS(rHomeFeedrate)),
+    Acceleration := rAcceleration,
+    Deceleration := rDeceleration);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

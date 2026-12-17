@@ -102,7 +102,7 @@ let recipeA1: RecipeAreaState = {
   sActiveRecipeName: 'None',
   edit:  {
     sName: '', rMandrilLoadHeat: 0, rMandrilBondHeat: 0, rLeftClampHeat: 0, rRightClampHeat: 0, rPressTime: 0,
-    rMandrilSpindleSpeed: 0, rMandrilIndexDegrees: 0, rShirtDiscSpeed: 0, rShirtDiscIndexDegrees: 0, rPressureSetpoint: 0,
+    rMandrilSpindleSpeed: 0, rPressureSetpoint: 0,
     rVacuumLoadingPct: 0, rVacuumAutoPct: 0,
   },
   names: Array<string>(RECIPE_SLOT_COUNT).fill(''),

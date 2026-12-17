@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { plcWrite, plcPulse } from '../api';
 import type { MotorData } from '../types';
 
@@ -77,6 +77,19 @@ export const MotorCard = React.memo(function MotorCard({ label, data, symBase, a
     if (!isNaN(n) && n > 0) plcWrite(varName, n);
     clear();
   };
+
+  // Manual speed (%) applies while running: write shortly after the last keystroke / arrow click,
+  // and immediately on Enter or when the field loses focus.
+  const writeSpeed = (raw: string) => {
+    const n = parseFloat(raw);
+    if (!isNaN(n) && n >= 0 && n <= 100) plcWrite(v('r', 'HMI_Speed'), n);
+  };
+  useEffect(() => {
+    if (speedStr === '') return;
+    const t = setTimeout(() => writeSpeed(speedStr), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speedStr]);
 
   const moveAbs = async () => {
     const n = parseFloat(targetStr);
@@ -162,10 +175,10 @@ export const MotorCard = React.memo(function MotorCard({ label, data, symBase, a
                     value={speedStr !== '' ? speedStr : (data.rHMI_Speed ?? 0).toFixed(0)}
                     onChange={e => setSpeedStr(e.target.value)}
                     onBlur={() => {
-                      const n = parseFloat(speedStr);
-                      if (!isNaN(n) && n >= 0 && n <= 100) plcWrite(v('r', 'HMI_Speed'), n);
+                      writeSpeed(speedStr);
                       setSpeedStr('');
                     }}
+                    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                     min="0"
                     max="100"
                     step="1"
