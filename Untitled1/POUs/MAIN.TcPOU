@@ -1,5 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
-<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
   <POU Name="MAIN" Id="{e9fb3bb8-a04f-48d7-8f38-fb1c23af3532}" SpecialFunc="None">
     <Declaration><![CDATA[PROGRAM MAIN
 VAR
@@ -32,6 +32,8 @@ _rtSysSetManual(CLK := GVL_System.bCmdSetManualMode);
 IF _rtSysSetAuto.Q   THEN GVL_System.bAutoMode := TRUE;  END_IF
 IF _rtSysSetManual.Q THEN GVL_System.bAutoMode := FALSE; END_IF
 GVL_System.bManualMode := NOT GVL_System.bAutoMode;
+
+GVL_IO.bA1_2Hand_2 :=GVL_IO.bA1_2Hand_1;
 
 // ============================================================================
 // AREA MODE

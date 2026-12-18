@@ -28,7 +28,7 @@
     │ Clamp loop (3 iterations)                                        │
     │  CLAMP → WAIT_CLAMP (both clamps at the pressure setpoint)       │
     │  → PRESS_TIME (dwell) → UNCLAMP → WAIT_UNCLAMP (both released)   │
-    │    (released to -10 mm between clamps, -120 mm after the last)   │
+    │    (released to -10 mm between clamps, standby (-120 mm, seek + back-off) after the last)   │
     │       │  nClampCount < 3 → ROTATE → WAIT_ROTATE ──┐              │
     │       └───────────────────────────────────────────┘              │
     │  nClampCount = 3 → CYCLE_COMPLETE                                │
@@ -45,7 +45,7 @@
   then slowly positive to the torque setpoint (recipe pressure setpoint) and
   hold it by correction steps; the dwell runs while BOTH clamps report CLAMPED
   (|torque| within SP ± 3 PSI), for rPressTime seconds.  Unclamp returns both to
-  -10 mm between clamps and to the standby position (-120 mm) after the last one.  See FB_ClampServo.
+  -10 mm between clamps and to the standby (seek the open stop, back off) after the last one.  See FB_ClampServo.
 
   Rotation: the mandril spindle and the shirt disc step by their recipe index
   degrees at their recipe speeds.
@@ -73,6 +73,7 @@ VAR
 
     (* Press-time (dwell) — PT sampled once when both clamps reach the pressure setpoint *)
     _tonPressTime   : TON;
+    _tonRotateDelay : TON;      (* Last unclamp → end-of-cycle mandril / disc re-home delay *)
     _tPressDuration : TIME;
     _bPressTimeSet  : BOOL;
 
@@ -97,6 +98,23 @@ VAR
     _nPausedStep    : INT;          // Step saved when the cycle is paused by AUTO→MANUAL
     _bEndCycleHomeActive : BOOL;    // Latched TRUE once end-of-cycle homing has started
 
+    (* Door lock + fault reset *)
+    _rtDoorUnlock   : R_TRIG;       (* HMI UNLOCK button edge (MANUAL only) *)
+    _rtCycleComplete : R_TRIG;      (* Cycle complete → unlock the door until it is opened *)
+    _rtCycleStart   : R_TRIG;       (* A cycle started → lock the door *)
+    _bDoorUnlockHold : BOOL;        (* UNLOCK button hold, until the door opens *)
+    _bCycleUnlock   : BOOL;         (* Cycle-complete unlock, held until the door opens *)
+    _bCycleUnlockPending : BOOL;    (* Cycle complete, waiting for the clamps to reach standby before unlocking *)
+    _bClearCycleComplete : BOOL;    (* Door opened after cycle complete: clear bCycleComplete once the cycle has ended *)
+    _bDoorOpen      : BOOL;
+    _tonDoorOpen    : TON;          (* Debounce of the door-open input (300 ms) *)
+    _tonFaultReset  : TON;          (* 1.5 s period of the repeated motor fault-reset pulse *)
+    _tonFaultClear  : TON;          (* Motors fault-free and powered for 500 ms *)
+    _bResetIssued   : BOOL;         (* At least one reset pulse was sent in ST_RESET_FAULTS *)
+    _bAutoFaultReset : BOOL;        (* One-pulse motor fault reset at the start of AUTO homing / cycle *)
+    _nAfterReset    : INT;          (* State to enter once the faults are reset *)
+    _bAnyMotorFault : BOOL;
+
     // ── Sub-function blocks ────────────────────────────────────────────────
     fbObjectMapping  : FB_ObjectMapping_Area1;   // Device FBs + I/O wiring + area status
     fbAlarms         : FB_Alarms_Area1;          // Fault → GVL_Alarms bit mapping
@@ -112,6 +130,7 @@ VAR CONSTANT
     ST_FOOT_INDEX       : INT := 22;    (* Foot pedal: one recipe index step of spindle and shirt disc *)
     ST_WAIT_FOOT_INDEX  : INT := 23;
     ST_START_CYCLE      : INT := 30;
+    ST_RESET_FAULTS     : INT := 31;    (* Door confirmed closed: reset the motor faults (door opening faults them) *)
     ST_SPINDLE_ZERO     : INT := 32;    (* Step spindle and shirt disc to 0° at cycle start *)
     ST_WAIT_SPINDLE_ZERO : INT := 33;
     ST_WAIT_HEATERS     : INT := 50;
@@ -154,6 +173,13 @@ GVL_Area1.bSM_ShirtDisc_Step     := FALSE;
 GVL_Area1.bSM_ShirtDisc_Jog      := FALSE;
 GVL_Area1.bSM_Buzzer             := FALSE;
 GVL_Area1.bSM_VacuumOff          := FALSE;
+GVL_Area1.bSM_VacuumLoading      := FALSE;
+_bAutoFaultReset                 := FALSE;
+
+(* ── Any motor faulted (the door opening faults the drives) ───────────────── *)
+_bAnyMotorFault := GVL_Area1.fbMtr_MandrilSpindle.bFault OR GVL_Area1.fbMtr_ShirtDisc.bFault
+                OR GVL_Area1.fbMtr_RightClamp.bFault     OR GVL_Area1.fbMtr_LeftClamp.bFault
+                OR GVL_Area1.fbMtr_Vacuum.bFault;
 
 (* ── Heater at-setpoint check — uses rSM_HtrMandril_SP (Load or Bond, as set by SM) ─ *)
 _bHeatersAtTemp := GVL_Area1.fbHtr_Mandril.bAtSetpoint
@@ -270,7 +296,8 @@ CASE nState OF
         ELSIF GVL_Area1.bAreaHomed THEN
             nState := ST_READY_WAIT;        (* already homed by other means *)
         ELSIF _rt2Hand_Home.Q THEN
-            nState := ST_HOMING;
+            _nAfterReset := ST_HOMING;      (* reset the motor faults first (door confirmed closed) *)
+            nState := ST_RESET_FAULTS;
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
@@ -356,7 +383,58 @@ CASE nState OF
         GVL_Area1.bCycleComplete     := FALSE;
         GVL_Area1.rSM_HtrMandril_SP  := GVL_Recipe.stEditRecipe_A1.rMandrilBondHeat;
         _bNeedButtonRelease          := TRUE;
-        nState := ST_SPINDLE_ZERO;
+        _nAfterReset                 := ST_SPINDLE_ZERO;
+        nState := ST_RESET_FAULTS;
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_RESET_FAULTS — Wait for the safety door to be confirmed closed, then pulse
+                         the motor fault reset (opening the door faults the drives).
+                         Continues to _nAfterReset once the pulse is done and no motor
+                         is faulted; a fault that will not clear within 10 s aborts the
+                         cycle (or returns to PRE_HOME when this is before homing).
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_RESET_FAULTS:
+        IF NOT GVL_Area1.bCycleRunning AND (NOT GVL_Area1.bAreaAutoMode OR NOT GVL_Area1.bAreaEnable) THEN
+            _tonFaultReset(IN := FALSE);
+            _tonFaultClear(IN := FALSE);
+            _tonStep(IN := FALSE);
+            _bResetIssued := FALSE;
+            nState := ST_IDLE;
+        ELSE
+            _tonStep(IN := TRUE, PT := T#15S);
+            (* Reset pulse (300 ms) every 1.5 s while the door is closed and a fault remains.  The drives take a
+               moment to come back after the door closes, so a single early pulse is re-faulted straight away. *)
+            _tonFaultReset(IN := GVL_IO.bA1_SafetyDoor AND NOT _tonFaultReset.Q, PT := T#1500MS);
+            _bAutoFaultReset := GVL_IO.bA1_SafetyDoor AND _tonFaultReset.ET < T#300MS
+                                AND (_bAnyMotorFault OR NOT _bResetIssued);
+            IF _bAutoFaultReset THEN
+                _bResetIssued := TRUE;
+            END_IF
+            (* Done: reset issued, no motor faulted and every enabled axis powered, stable for 500 ms *)
+            _tonFaultClear(IN := GVL_IO.bA1_SafetyDoor AND _bResetIssued AND NOT _bAnyMotorFault
+                                 AND (NOT GVL_Area1.bMtr_MandrilSpindle_Enable OR GVL_Area1.fbMtr_MandrilSpindle.bAxisPowered)
+                                 AND (NOT GVL_Area1.bMtr_ShirtDisc_Enable      OR GVL_Area1.fbMtr_ShirtDisc.bAxisPowered)
+                                 AND (NOT GVL_Area1.bMtr_RightClamp_Enable     OR GVL_Area1.fbMtr_RightClamp.bAxisPowered)
+                                 AND (NOT GVL_Area1.bMtr_LeftClamp_Enable      OR GVL_Area1.fbMtr_LeftClamp.bAxisPowered),
+                           PT := T#500MS);
+            IF _tonFaultClear.Q THEN
+                _tonFaultReset(IN := FALSE);
+                _tonFaultClear(IN := FALSE);
+                _tonStep(IN := FALSE);
+                _bResetIssued := FALSE;
+                nState := _nAfterReset;
+            ELSIF _tonStep.Q THEN
+                _tonFaultReset(IN := FALSE);
+                _tonFaultClear(IN := FALSE);
+                _tonStep(IN := FALSE);
+                _bResetIssued := FALSE;
+                IF GVL_Area1.bCycleRunning THEN
+                    GVL_Area1.bCmdAbortProcess := TRUE;
+                ELSE
+                    nState := ST_PRE_HOME;
+                END_IF
+            END_IF
+        END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
        ST_SPINDLE_ZERO — Step spindle and shirt disc forward to 0°.
@@ -447,29 +525,37 @@ CASE nState OF
         END_IF
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_UNCLAMP — Release: clamps retract to -10 mm between clamps, -120 mm after the last (bSM_Clamp FALSE).
+       ST_UNCLAMP — Release: clamps retract to -10 mm between clamps, standby after the last (bSM_Clamp FALSE).
        ───────────────────────────────────────────────────────────────────── *)
     ST_UNCLAMP:
         GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
+        GVL_Area1.bSM_VacuumLoading   := nClampCount + 1 >= CLAMP_CYCLES;   // Last clamp cycle released: vacuum to loading %
         _tonStep(IN := FALSE);
+        _tonRotateDelay(IN := FALSE);
         nState := ST_WAIT_UNCLAMP;
 
     (* ─────────────────────────────────────────────────────────────────────
-       ST_WAIT_UNCLAMP — Both clamps at the release point (-10 mm between clamps,
-                         -120 mm after the last); increment counter.
-                         → rotate if more clamps are needed; else cycle complete.
+       ST_WAIT_UNCLAMP — Both clamps at the release point (-10 mm between clamps).
+                         → rotate if more clamps are needed.
+                         After the last clamp the clamps carry on to standby on their own;
+                         tRotate_AfterUnclamp after the unclamp starts the cycle completes
+                         and the mandril / disc re-home (the clamps keep going).
        ───────────────────────────────────────────────────────────────────── *)
     ST_WAIT_UNCLAMP:
         GVL_Area1.bSM_ClampReleaseMid := nClampCount + 1 < CLAMP_CYCLES;
-        _tonStep(IN := TRUE, PT := T#30S);
-        IF GVL_Area1.fbClamp_Right.bAtRelease AND GVL_Area1.fbClamp_Left.bAtRelease THEN
-            _tonStep(IN := FALSE);
-            nClampCount := nClampCount + 1;
-            IF nClampCount < CLAMP_CYCLES THEN
-                nState := ST_ROTATE;
-            ELSE
+        GVL_Area1.bSM_VacuumLoading   := nClampCount + 1 >= CLAMP_CYCLES;
+        _tonStep(IN := nClampCount + 1 < CLAMP_CYCLES, PT := T#30S);
+        _tonRotateDelay(IN := nClampCount + 1 >= CLAMP_CYCLES, PT := GVL_Area1.tRotate_AfterUnclamp);
+        IF nClampCount + 1 >= CLAMP_CYCLES THEN
+            IF _tonRotateDelay.Q THEN
+                _tonRotateDelay(IN := FALSE);
+                nClampCount := nClampCount + 1;
                 nState := ST_CYCLE_COMPLETE;
             END_IF
+        ELSIF GVL_Area1.fbClamp_Right.bAtRelease AND GVL_Area1.fbClamp_Left.bAtRelease THEN
+            _tonStep(IN := FALSE);
+            nClampCount := nClampCount + 1;
+            nState := ST_ROTATE;
         ELSIF _tonStep.Q THEN
             _tonStep(IN := FALSE);
             GVL_Area1.bCmdAbortProcess := TRUE;
@@ -522,7 +608,7 @@ CASE nState OF
 
     (* ─────────────────────────────────────────────────────────────────────
        ST_END_SPINDLE_HOME — bExternalTrigger fires FB_HomeArea1 (bSkipClamps = TRUE):
-       spindle and shirt disc re-home while the clamps stay at the unclamp position (-120 mm).
+       spindle and shirt disc re-home while the clamps stay at the unclamp standby position.
        ───────────────────────────────────────────────────────────────────── *)
     ST_END_SPINDLE_HOME:
         IF GVL_Area1.bIsHoming THEN
@@ -586,6 +672,54 @@ END_CASE
    ═══════════════════════════════════════════════════════════════════════════ *)
 _bForceAuto := GVL_Area1.bAreaAutoMode OR GVL_System.bAutoMode;
 
+(* ── Safety door solenoid (output TRUE = unlocked, FALSE = locked) ───────────────
+   Normally locked.  Unlocked only:
+     • after cycle complete, once both clamps are at standby, until the door is opened, and
+     • after the HMI UNLOCK button (MANUAL only) until the door is opened.
+   The output is released (door locks again once closed) as soon as the door opens; both unlocks are also
+   dropped when a new cycle starts. *)
+_tonDoorOpen(IN := GVL_IO.bA1_DoorOpen, PT := T#300MS);   (* only the dedicated door-open input: the safety door input changes when the lock releases *)
+_bDoorOpen := _tonDoorOpen.Q;
+_rtDoorUnlock(CLK := GVL_Area1.bCmdDoorUnlock AND GVL_Area1.bAreaManualMode);
+GVL_Area1.bCmdDoorUnlock := FALSE;
+_rtCycleComplete(CLK := GVL_Area1.bCycleComplete);
+_rtCycleStart(CLK := GVL_Area1.bCycleRunning AND NOT GVL_Area1.bCycleComplete);
+IF _rtDoorUnlock.Q THEN
+    _bDoorUnlockHold := TRUE;
+END_IF
+IF _rtCycleComplete.Q THEN
+    _bCycleUnlockPending := TRUE;
+END_IF
+IF NOT GVL_Area1.bCycleComplete THEN
+    _bCycleUnlockPending := FALSE;
+END_IF
+(* Cycle-complete unlock waits for both clamps to be at standby (found the stop, backed off 5 mm) *)
+IF _bCycleUnlockPending
+   AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
+   AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome) THEN
+    _bCycleUnlockPending := FALSE;
+    _bCycleUnlock        := TRUE;
+END_IF
+IF _bDoorOpen OR _rtCycleStart.Q THEN
+    _bDoorUnlockHold     := FALSE;
+    _bCycleUnlock        := FALSE;
+    _bCycleUnlockPending := FALSE;
+END_IF
+(* Cycle complete is cleared once the door has been opened — held back until the end-of-cycle re-home is
+   finished (bCycleRunning FALSE) so the vacuum does not return to the auto % mid re-home *)
+IF GVL_Area1.bCycleComplete AND _bDoorOpen THEN
+    _bClearCycleComplete := TRUE;
+END_IF
+IF _bClearCycleComplete AND NOT GVL_Area1.bCycleRunning THEN
+    GVL_Area1.bCycleComplete := FALSE;
+END_IF
+IF NOT GVL_Area1.bCycleComplete THEN
+    _bClearCycleComplete := FALSE;
+END_IF
+GVL_Area1.bDoorUnlockHold := _bDoorUnlockHold OR _bCycleUnlock;     // Door solenoid energised (unlocked)
+GVL_Area1.bDoorLocked     := NOT GVL_Area1.bDoorUnlockHold;
+GVL_IO.bA1_DoorLock       := GVL_Area1.bDoorUnlockHold;             // TRUE = unlocked
+
 // ── When area is in AUTO, override all device opmodes to AUTO ──────────────────
 // Written every scan so any HMI write to a device opmode is immediately cleared
 // while the area is running in AUTO.  Devices may only be put to MANUAL when
@@ -603,7 +737,7 @@ END_IF
 
 fbObjectMapping(
     bForceAuto    := _bForceAuto,
-    bResetFaults  := GVL_Area1.bCmdAreaReset OR GVL_System.bCmdResetFaults,
+    bResetFaults  := GVL_Area1.bCmdAreaReset OR GVL_System.bCmdResetFaults OR _bAutoFaultReset,
     bIsHoming     := GVL_Area1.fbHomeArea1.bIsHoming,
     bCycleRunning := GVL_Area1.bCycleRunning,
     bInactivity   := GVL_Area1.bInactivity);

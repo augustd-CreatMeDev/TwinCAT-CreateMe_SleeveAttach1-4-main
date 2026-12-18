@@ -133,7 +133,7 @@ export const AREA_STATUS_SYMBOLS = [
   'bAreaReady', 'bAreaFault', 'bAreaHomed', 'bIsHoming',
   'bRightClampHomed', 'bRightClampHomeFault', 'nRightClampHomeState',
   'bLeftClampHomed', 'bLeftClampHomeFault', 'nLeftClampHomeState',
-  'bSafetyDoorOpen',
+  'bSafetyDoorOpen', 'bDoorLocked', 'bDoorUnlockHold',
   'bCycleRunning', 'bCycleComplete', 'bCycleAborted', 'bCmdAbortProcess',
   'nCurrentStep',
 ] as const;

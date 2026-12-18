@@ -8,7 +8,7 @@
   Drives one FB_Motor (SERVO, linear, user units = mm).
   CONVENTION: 0 mm = the CLOSED end (referenced by FB_ClampHome: jog + into the
   mandril / closed stop, torque trips, zero there). OPEN is negative: the standby
-  position is rUnclampPos (-120 mm) and the rapid-traverse approach point is
+  sequence starts at rUnclampPos (-120 mm) and the rapid-traverse approach point is
   rApproachPos (-4 mm, the same for every size). Clamping moves POSITIVE toward 0. No target is ever
   greater than 0 (approach / unclamp positions are clamped to <= 0 internally).
   Place the call BEFORE the FB_Motor call in the same scan.
@@ -29,9 +29,14 @@
   (>= -rPosTolerance) — the clamp never drives to the closed end at rapid speed.
   Unclamp (bCmd_Clamp = FALSE, from any clamp state):
     stop, then MC_MoveAbsolute back to the RELEASE point at rRapidSpeed:
-      bReleaseInCycle = FALSE → rUnclampPos (standby position, -120 mm)
-      bReleaseInCycle = TRUE  → rCycleReleasePos (between clamp cycles, -10 mm)
+      bReleaseInCycle = TRUE  → rCycleReleasePos (between clamp cycles, -10 mm), done
+      bReleaseInCycle = FALSE → STANDBY sequence:
+        RAPID to rUnclampPos (-120 mm), then SEEK: jog NEGATIVE at rSeekSpeed until
+        |torque| >= rSeekTorque (open-end stop; no stop within rSeekMaxTravel =>
+        bFault_OverTravel), then BACKOFF rBackoff mm toward 0.  That point is the
+        standby position (bAtHome / bAtRelease).
   bCmd_Return (level) also sends an idle, displaced clamp back to that same release point.
+  Standby is only valid after the sequence completes; it is lost when the clamp moves off it.
   Torque is only evaluated during the SLOW approach and the pressure hold —
   the rapid traverse ignores it completely.
 
@@ -52,9 +57,14 @@ VAR_INPUT
     bStop           : BOOL;     // TRUE: start no new motion (area homing stop)
     bResetFault     : BOOL;     // Rising edge: clear over-travel fault
     rApproachPos    : LREAL;    // mm (<= 0): end of the rapid move / start of the slow approach
-    rUnclampPos     : LREAL := -120.0;  // mm (<= 0): unclamp / standby position
+    rUnclampPos     : LREAL := -120.0;  // mm (<= 0): end of the rapid unclamp move / start of the standby seek
     rCycleReleasePos : LREAL := -10.0;  // mm (<= 0): release point between clamp cycles
+    rSeekSpeed      : LREAL := 7.5;     // mm/s: standby seek speed (jog NEGATIVE toward the open stop)
+    rSeekTorque     : LREAL := 40.0;    // Drive torque units: |torque| that ends the standby seek
+    rSeekMaxTravel  : LREAL := 40.0;    // mm: max seek travel past rUnclampPos before bFault_OverTravel
+    rBackoff        : LREAL := 5.0;     // mm: back-off toward 0 after the seek (= the standby position)
     rRapidSpeed     : LREAL;    // mm/s
+    rStandbySpeed   : LREAL := 62.5;    // mm/s: rapid move to the standby start point (rUnclampPos)
     rSlowSpeed      : LREAL;    // mm/s
     rTorqueSP       : LREAL;    // Drive torque units = PSI (1:1)
     rHoldBand       : LREAL := 0.4;     // PSI:  deadband around rTorqueSP — no correction inside SP ± band
@@ -82,7 +92,7 @@ VAR_OUTPUT
     rCmd_Velocity   : LREAL;
     rFeedrate       : LREAL;
     bActive         : BOOL;     // A sequence is running or clamp is commanded
-    bAtHome         : BOOL;     // At rUnclampPos and stopped
+    bAtHome         : BOOL;     // At the standby position (found by the seek + back-off) and stopped
     bAtRelease      : BOOL;     // At the unclamp release point (standby, or the between-cycles point) and stopped
     bAtPressure     : BOOL;     // In the pressure-hold state (modulating)
     bClamped        : BOOL;     // CLAMPED: holding and |torque| within rTorqueSP ± rClampedBand — used by the AUTO cycle
@@ -106,6 +116,11 @@ VAR
     _rUnclamp       : LREAL;    // rUnclampPos clamped to <= 0
     _rCycleRelease  : LREAL;    // rCycleReleasePos clamped to <= 0
     _rRelTarget     : LREAL;    // Unclamp release target (_rUnclamp or _rCycleRelease)
+    _bSeekAfter     : BOOL;     // The current return move is the standby rapid: seek the stop when it ends
+    _bStandbyValid  : BOOL;     // The standby sequence has completed and _rStandbyPos is trustworthy
+    _rStandbyPos    : LREAL;    // Standby position found by the last seek + back-off
+    _rBackTarget    : LREAL;    // Back-off move target
+    _bAtStandby     : BOOL;     // Standby is valid and the clamp is on it
 END_VAR
 VAR CONSTANT
     ST_HOME         : INT := 0;
@@ -114,6 +129,9 @@ VAR CONSTANT
     ST_AT_PRESSURE  : INT := 30;
     ST_RETURN_WAIT  : INT := 40;    // Waiting for the motor to stop before returning
     ST_RETURN       : INT := 50;
+    ST_SEEK         : INT := 60;    // Standby: jog negative until the open-end stop
+    ST_BACKOFF_WAIT : INT := 70;    // Standby: waiting for the motor to stop before the back-off
+    ST_BACKOFF      : INT := 80;    // Standby: backing off the stop
     ST_FAULT        : INT := 90;
 END_VAR
 ]]></Declaration>
@@ -128,10 +146,12 @@ _rApproach  := MIN(0.0, rApproachPos);
 _rUnclamp   := MIN(0.0, rUnclampPos);
 _rCycleRelease := MIN(0.0, rCycleReleasePos);
 _rRelTarget := SEL(bReleaseInCycle, _rUnclamp, _rCycleRelease);
+_bAtStandby := _bStandbyValid AND ABS(rActualPos - _rStandbyPos) <= rPosTolerance;
 
 IF NOT bEnable OR bMotorFault THEN
     nState := ST_HOME;
     bFault_OverTravel := FALSE;
+    _bStandbyValid := FALSE;
 END_IF
 
 CASE nState OF
@@ -151,10 +171,25 @@ CASE nState OF
                         nState        := ST_RAPID;
                     END_IF
                 END_IF
-            ELSIF bCmd_Return AND ABS(rActualPos - _rRelTarget) > rPosTolerance THEN
-                rCmd_Position := _rRelTarget;
-                _bPulse       := TRUE;
-                nState        := ST_RETURN;
+            ELSIF bCmd_Return THEN
+                IF bReleaseInCycle THEN
+                    IF ABS(rActualPos - _rCycleRelease) > rPosTolerance THEN
+                        rCmd_Position := _rCycleRelease;
+                        _bPulse       := TRUE;
+                        _bSeekAfter   := FALSE;
+                        nState        := ST_RETURN;
+                    END_IF
+                ELSIF NOT _bAtStandby THEN
+                    _bStandbyValid := FALSE;
+                    _bSeekAfter    := TRUE;
+                    IF rActualPos > _rUnclamp + rPosTolerance THEN
+                        rCmd_Position := _rUnclamp;
+                        _bPulse       := TRUE;
+                        nState        := ST_RETURN;
+                    ELSE
+                        nState        := ST_SEEK;       // Already at / past the seek start: no rapid move needed
+                    END_IF
+                END_IF
             END_IF
         END_IF
 
@@ -235,6 +270,7 @@ CASE nState OF
             rCmd_Position := _rRelTarget;
             _bPulse       := TRUE;
             _bMoveSeen    := FALSE;
+            _bSeekAfter   := NOT bReleaseInCycle;
             _tonRetry(IN := FALSE);
             nState        := ST_RETURN;
         END_IF
@@ -246,6 +282,55 @@ CASE nState OF
         _tonRetry(IN := NOT _bMoveSeen, PT := T#1S);
         IF _bMoveSeen AND eMotorState = E_MotorState.STANDBY THEN
             _bMoveSeen := FALSE;
+            nState := SEL(_bSeekAfter, ST_HOME, ST_SEEK);
+        ELSIF _tonRetry.Q THEN
+            _tonRetry(IN := FALSE);
+            _bPulse := TRUE;
+        END_IF
+
+    ST_SEEK:  // Standby: jog NEGATIVE (open) until the stop shows torque; the torque trip is debounced
+        _bStandbyValid := FALSE;
+        IF bStop THEN
+            nState := ST_HOME;
+        ELSE
+            rCmd_Velocity := -ABS(rSeekSpeed);
+            _tonTorque(IN := rSeekTorque > 0.0 AND ABS(rActualTorque) >= rSeekTorque, PT := T#100MS);
+            IF _tonTorque.Q THEN
+                rCmd_Velocity := 0.0;
+                _tonTorque(IN := FALSE);
+                nState := ST_BACKOFF_WAIT;
+            ELSIF rActualPos < _rUnclamp - ABS(rSeekMaxTravel) THEN
+                rCmd_Velocity := 0.0;
+                _tonTorque(IN := FALSE);
+                bFault_OverTravel := TRUE;      // No stop found within the allowed seek travel
+                nState := ST_FAULT;
+            END_IF
+        END_IF
+
+    ST_BACKOFF_WAIT:
+        IF bStop THEN
+            nState := ST_HOME;
+        ELSIF eMotorState = E_MotorState.STANDBY THEN
+            _rBackTarget  := MIN(0.0, rActualPos + ABS(rBackoff));
+            rCmd_Position := _rBackTarget;
+            _bPulse       := TRUE;
+            _bMoveSeen    := FALSE;
+            _tonRetry(IN := FALSE);
+            nState        := ST_BACKOFF;
+        END_IF
+
+    ST_BACKOFF:
+        IF eMotorState = E_MotorState.POSITIONING THEN
+            _bMoveSeen := TRUE;
+        END_IF
+        _tonRetry(IN := NOT _bMoveSeen, PT := T#1S);
+        IF _bMoveSeen AND eMotorState = E_MotorState.STANDBY THEN
+            _bMoveSeen := FALSE;
+            // Standby is only valid if the back-off was not cut short
+            IF ABS(rActualPos - _rBackTarget) <= rPosTolerance THEN
+                _rStandbyPos   := _rBackTarget;
+                _bStandbyValid := TRUE;
+            END_IF
             nState := ST_HOME;
         ELSIF _tonRetry.Q THEN
             _tonRetry(IN := FALSE);
@@ -270,15 +355,23 @@ bCmd_MoveAbs := _bPulse;
 bCmd_Step    := _bStepPulse;
 // Correction steps run slowly; every other move uses the rapid speed
 rFeedrate    := SEL(nState = ST_AT_PRESSURE, ABS(rRapidSpeed), ABS(rHoldStepSpeed));
-bAtHome      := (nState = ST_HOME) AND ABS(rActualPos - _rUnclamp) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
-bAtRelease   := (nState = ST_HOME) AND ABS(rActualPos - _rRelTarget) <= rPosTolerance AND eMotorState = E_MotorState.STANDBY;
+IF _bSeekAfter AND (nState = ST_RETURN_WAIT OR nState = ST_RETURN) THEN
+    rFeedrate := ABS(rStandbySpeed);    // Faster rapid move to the standby seek start
+END_IF
+IF nState = ST_BACKOFF_WAIT OR nState = ST_BACKOFF THEN
+    rFeedrate := ABS(rSeekSpeed);       // Back off the stop gently
+END_IF
+bAtHome      := (nState = ST_HOME) AND _bAtStandby AND eMotorState = E_MotorState.STANDBY;
+bAtRelease   := (nState = ST_HOME) AND eMotorState = E_MotorState.STANDBY
+                AND SEL(bReleaseInCycle, _bAtStandby, ABS(rActualPos - _rCycleRelease) <= rPosTolerance);
 bAtPressure  := (nState = ST_AT_PRESSURE);
 // CLAMPED: asserts after the torque has stayed inside SP ± band for the debounce time; drops immediately when it leaves
 _tonClamped(IN := (nState = ST_AT_PRESSURE) AND rTorqueSP > 0.0
                   AND ABS(ABS(rActualTorque) - rTorqueSP) <= ABS(rClampedBand),
             PT := tClampedDebounce);
 bClamped     := _tonClamped.Q;
-bBusy        := (nState = ST_RAPID) OR (nState = ST_SLOW) OR (nState = ST_RETURN_WAIT) OR (nState = ST_RETURN);
+bBusy        := (nState = ST_RAPID) OR (nState = ST_SLOW) OR (nState = ST_RETURN_WAIT) OR (nState = ST_RETURN)
+                OR (nState = ST_SEEK) OR (nState = ST_BACKOFF_WAIT) OR (nState = ST_BACKOFF);
 bActive      := (nState <> ST_HOME) OR (bCmd_Clamp AND bEnable);
 ]]></ST>
     </Implementation>

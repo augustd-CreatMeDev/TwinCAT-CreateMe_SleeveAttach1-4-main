@@ -10,7 +10,7 @@
   Trigger D:  bExternalTrigger from FB_ProcessArea1 (AUTO mode).  With bSkipClamps
               (end-of-cycle re-home) only the spindle and shirt disc are homed.
               Without it (the AUTO start / pre-cycle home) the clamps are NOT
-              torque-homed: they only drive to the unclamp position (-120 mm,
+              torque-homed: they only drive to standby (-120 mm,
               bCmdClampPark).  Torque homing of the clamps is for the manual /
               machine / abort-recovery triggers only.
 
@@ -23,14 +23,15 @@
                             shortest path to 0°
          Left / Right Clamp servos — home-to-torque (FB_ClampHome in
                                       FB_ObjectMapping_Area1): jog into the
-                                      hard stop, reference the axis, back off to 0 mm.
+                                      hard stop, reference the axis, park at -120 mm, then
+                                      seek the open stop and back off to the standby position.
     3. Done — latch bAreaHomed, return to IDLE.
 
-  A fault on any axis, or no completion within 60 s, aborts the sequence and
+  A fault on any axis, or no completion within 90 s, aborts the sequence and
   returns to IDLE without setting bAreaHomed.  Axes disabled with their
   bMtr_X_Enable flag are skipped.
 
-  bAreaHomed is dropped on E-Stop, area disable, or any axis fault.
+  bAreaHomed is dropped on E-Stop, area disable, or a clamp over-travel (not on a motor / drive fault).
 
   VAR_OUTPUT signals are routed in FB_ObjectMapping_Area1:
     bStopMotors        → bCmd_Stop of the servo motors and bStop of the clamp sequencers
@@ -53,7 +54,8 @@ VAR_OUTPUT
     bCmdShirtDiscHome   : BOOL;     (* Route to fbHomeShirtDisc.bCmdHome             *)
     bCmdRightClampHome  : BOOL;     (* Route to fbHomeClampRight.bCmdHome            *)
     bCmdLeftClampHome   : BOOL;     (* Route to fbHomeClampLeft.bCmdHome             *)
-    bCmdClampPark       : BOOL;     (* AUTO start: drive both clamps to -120 mm (no torque home) *)
+    bCmdClampPark       : BOOL;     (* AUTO start: drive both clamps to standby (no torque home) *)
+    bClampsHeld         : BOOL;     (* End-of-cycle re-home: the clamps are not stopped and finish their own standby sequence *)
 END_VAR
 VAR
     nState          : INT := 0;
@@ -66,14 +68,15 @@ VAR
     _rt2Hand        : R_TRIG;
 
     _tonSettle      : TON;          (* 500 ms axes-stopped settle *)
-    _tonTimeout     : TON;          (* 60 s homing watchdog *)
+    _tonTimeout     : TON;          (* 90 s homing watchdog *)
 
     _bHomed         : BOOL;         (* Latched TRUE when a homing sequence completes *)
     _bAnyRunning    : BOOL;
     _bAnyFault      : BOOL;
     _bClampsDone    : BOOL;
+    _bClampsHomed   : BOOL;         (* Clamps torque-homed (or not homed this run): the standby seek may start *)
     _bSkipClamps    : BOOL;         (* Latched at sequence start: clamps are not homed this run *)
-    _bParkClamps    : BOOL;         (* Latched at sequence start: AUTO start — clamps only drive to -120 mm *)
+    _bParkClamps    : BOOL;         (* Latched at sequence start: AUTO start — clamps only drive to standby *)
 END_VAR
 VAR CONSTANT
     ST_IDLE         : INT := 0;
@@ -96,7 +99,7 @@ _rt2Hand(CLK := _ton2Hand.Q);
 
 (* ── Axis summary ─────────────────────────────────────────────────────────── *)
 _bAnyRunning := GVL_Area1.fbMtr_MandrilSpindle.bMotorRunning OR GVL_Area1.fbMtr_ShirtDisc.bMotorRunning
-             OR GVL_Area1.fbMtr_RightClamp.bMotorRunning     OR GVL_Area1.fbMtr_LeftClamp.bMotorRunning;
+             OR (NOT _bSkipClamps AND (GVL_Area1.fbMtr_RightClamp.bMotorRunning OR GVL_Area1.fbMtr_LeftClamp.bMotorRunning));
 _bAnyFault   := GVL_Area1.fbMtr_MandrilSpindle.bFault OR GVL_Area1.fbMtr_ShirtDisc.bFault
              OR GVL_Area1.fbMtr_RightClamp.bFault     OR GVL_Area1.fbMtr_LeftClamp.bFault
              OR GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel;
@@ -111,7 +114,7 @@ THEN
     (* End-of-cycle re-home keeps the clamps where they are; any operator / machine trigger homes everything *)
     _bSkipClamps := bSkipClamps AND bExternalTrigger
                     AND NOT (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome);
-    (* AUTO start (not the end-of-cycle re-home): no torque homing, the clamps just drive to -120 mm *)
+    (* AUTO start (not the end-of-cycle re-home): no torque homing, the clamps just drive to standby *)
     _bParkClamps := bExternalTrigger AND NOT bSkipClamps
                     AND NOT (_rtManualHome.Q OR _rt2Hand.Q OR GVL_System.bCmdMachineHome);
     nState  := ST_STOP_AXES;
@@ -128,8 +131,10 @@ CASE nState OF
         bCmdRightClampHome := FALSE;
         bCmdLeftClampHome  := FALSE;
         bCmdClampPark      := FALSE;
-        (* Homed status is lost on E-Stop, area disable or an axis fault *)
-        IF NOT GVL_IO.bA1_EStop OR NOT GVL_Area1.bAreaEnable OR _bAnyFault THEN
+        (* Homed status is lost on E-Stop, area disable or a clamp over-travel.  A motor / drive fault
+           (e.g. from opening the safety door) does not drop it — the faults are reset at the next start. *)
+        IF NOT GVL_IO.bA1_EStop OR NOT GVL_Area1.bAreaEnable
+           OR GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel THEN
             _bHomed := FALSE;
         END_IF
 
@@ -153,14 +158,17 @@ CASE nState OF
         nState := ST_WAIT_AXES;
 
     ST_WAIT_AXES:
-        _tonTimeout(IN := TRUE, PT := T#60S);
-        _bClampsDone := _bSkipClamps
-                    OR (_bParkClamps
-                        AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
-                        AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome))
-                    OR (NOT _bParkClamps
-                        AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
+        _tonTimeout(IN := TRUE, PT := T#90S);
+        (* After torque homing the clamps park at the seek start; then the same standby seek as the AUTO park runs *)
+        _bClampsHomed := _bSkipClamps
+                    OR _bParkClamps
+                    OR ((NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.bRightClampHomed)
                         AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.bLeftClampHomed));
+        bCmdClampPark := NOT _bSkipClamps AND _bClampsHomed;
+        _bClampsDone := _bSkipClamps
+                    OR (_bClampsHomed
+                        AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
+                        AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome));
 
         IF _bAnyFault OR GVL_Area1.bSpindleHomeFault OR GVL_Area1.bShirtDiscHomeFault
            OR GVL_Area1.bRightClampHomeFault OR GVL_Area1.bLeftClampHomeFault OR _tonTimeout.Q THEN
@@ -192,6 +200,9 @@ CASE nState OF
         nState  := ST_IDLE;
 
 END_CASE
+
+(* End-of-cycle re-home: the clamps keep running their own standby sequence *)
+bClampsHeld := _bSkipClamps AND (nState <> ST_IDLE);
 
 (* ── Mirror homing status to area GVL for HMI readback ───────────────────── *)
 GVL_Area1.bAreaHomed := _bHomed;

@@ -9,7 +9,7 @@
       and references the axis there.  The approach direction is the sign of
       rHomeSpeed (positive: jog toward the closed end / mandril).  The torque
       stop itself becomes 0 mm; after zeroing, the clamp jogs rHomeOffset mm back
-      to the open standby position (-rHomeOffset = -120 mm) and parks there.
+      to the open standby start point (-rHomeOffset = -120 mm) and parks there.
   Place the call BEFORE the FB_Motor call in the same scan (like FB_ClampServo).
 
   Sequence (runs while bCmdHome = TRUE):

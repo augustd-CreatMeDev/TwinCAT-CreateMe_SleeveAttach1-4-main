@@ -424,6 +424,10 @@ CASE eState OF
                 // No direction commanded — decelerate to rest
                 _bStoppingFromJog := TRUE;
                 eState := E_MotorState.STOPPING;
+            ELSIF _mcMoveVelocity.CommandAborted THEN
+                // Another MC command took the axis over: drop to STANDBY so the still-commanded
+                // jog / velocity re-enters RUNNING next scan with a fresh Execute edge
+                eState := E_MotorState.STANDBY;
             ELSIF (_bPrevJogPos AND _bIntJogNeg) OR (_bPrevJogNeg AND _bIntJogPos) THEN
                 // Direction reversal detected — stop safely before reversing
                 _bStoppingFromJog := TRUE;

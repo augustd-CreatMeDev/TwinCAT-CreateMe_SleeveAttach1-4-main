@@ -15,6 +15,7 @@ VAR_GLOBAL
     // ================================================================
     bAreaEnable         : BOOL := TRUE;         // Enable all devices in the area
     bCmdAreaReset       : BOOL;                 // Rising edge: reset all area faults
+    bCmdDoorUnlock      : BOOL;                 // Rising edge (MANUAL only): hold the door unlocked until the door opens
 
     // ================================================================
     // AREA MODE  (HMI → PLC)
@@ -47,6 +48,8 @@ VAR_GLOBAL
     bAreaFault          : BOOL;                 // TRUE when any device has a latched fault
     bAreaHomed          : BOOL;                 // TRUE when the homing sequence has completed
     bSafetyDoorOpen     : BOOL;                 // TRUE when the safety door is open (bA1_SafetyDoor = FALSE)
+    bDoorLocked         : BOOL;                 // TRUE while the safety door solenoid is locked (output FALSE)
+    bDoorUnlockHold     : BOOL;                 // TRUE while the door solenoid is energised = unlocked (UNLOCK button hold or cycle complete)
 
     // ================================================================
     // HEATERS
@@ -176,6 +179,7 @@ VAR_GLOBAL
     bSM_ShirtDisc_Jog       : BOOL;     // SM → shirt disc: hold TRUE to jog
     bSM_Buzzer              : BOOL;     // SM → buzzer
     bSM_VacuumOff           : BOOL;     // SM → vacuum: TRUE = shut the vacuum off (clamps clamped, press dwell)
+    bSM_VacuumLoading       : BOOL;     // SM → vacuum: TRUE = loading % (last clamp cycle has unclamped)
     rSM_HtrMandril_SP       : REAL;     // SM → mandril heater active setpoint (Load or Bond)
     bSM_Clamp               : BOOL;     // SM → both clamps: TRUE = clamp to the pressure setpoint, FALSE = unclamp (standby)
     bSM_ClampReleaseMid     : BOOL;     // SM → both clamps: TRUE = unclamp only to rClamp_CycleReleasePos (more clamp cycles follow)
@@ -188,7 +192,7 @@ VAR_GLOBAL
     // PROCESS CYCLE STATUS  (PLC → HMI)
     // ================================================================
     bCycleRunning           : BOOL;     // TRUE while a production cycle is active
-    bCycleComplete          : BOOL;     // TRUE after a cycle completes; clears at next start
+    bCycleComplete          : BOOL;     // TRUE after a cycle completes; clears at next start, or once the door is opened after the cycle ends
     bCycleAborted           : BOOL;     // TRUE while SM is in ABORT state (waiting for home)
     bInactivity             : BOOL;     // TRUE after 20 min idle in AUTO; cleared by cycle start or reset
     nCurrentStep            : INT;      // Mirror of process SM state, for HMI
@@ -238,13 +242,18 @@ VAR_GLOBAL CONSTANT
     // ── Clamp motion ────────────────────────────────────────────────
     // 0 mm = the CLOSED end (clamp against the mandril, referenced by torque
     // homing); OPEN is negative. Every size uses the same fixed approach point.
-    rClamp_MaxFeedrate       : REAL := 50.0;    // mm/s — absolute feed limit for the clamp servos
+    rClamp_MaxFeedrate       : REAL := 62.5;    // mm/s — absolute feed limit for the clamp servos
     rClamp_RapidSpeed        : REAL := 50.0;    // mm/s — standby to approach point, and release/return moves
+    rClamp_StandbyRapidSpeed : REAL := 62.5;    // mm/s — rapid move to the standby start point (rClamp_UnclampPos), 1.25 x rClamp_RapidSpeed
     rClamp_SlowSpeed         : REAL := 2.0;     // mm/s — approach point to the pressure setpoint (positive jog, toward 0)
     rClamp_ApproachPos       : REAL := -4.0;    // mm   — rapid-traverse stop for every clamp, then slow + to the torque limit
     rClamp_OverTravel        : REAL := 2.0;     // mm   — travel allowed PAST home (0) while closing before an over-travel fault
     rClamp_TorquePerPressure : REAL := 1.0;     // Drive torque units per PSI — 1:1
-    rClamp_UnclampPos        : REAL := -120.0;  // mm   — unclamp / standby position (open); keep = -rClamp_HomeOffset_*
+    rClamp_UnclampPos        : REAL := -120.0;  // mm   — end of the rapid unclamp move; the standby seek starts here (keep = -rClamp_HomeOffset_*)
+    rClamp_StandbySeekSpeed  : REAL := 7.5;     // mm/s — standby seek (jog open) and back-off speed
+    rClamp_StandbyTorque     : REAL := 40.0;    // Drive torque units — |torque| that ends the standby seek (open-end stop found)
+    rClamp_StandbyBackoff    : REAL := 5.0;     // mm   — back-off toward 0 after the seek; that point is the standby position
+    rClamp_StandbyMaxSeek    : REAL := 40.0;    // mm   — max seek travel past rClamp_UnclampPos before an over-travel fault
     rClamp_CycleReleasePos   : REAL := -10.0;   // mm   — release point between clamp cycles (AUTO)
     rClamp_PosTolerance      : REAL := 0.5;     // mm   — "at position" band
 
@@ -268,7 +277,8 @@ VAR_GLOBAL CONSTANT
     // ── Clamp homing (home-to-torque) ───────────────────────────────
     // Jog POSITIVE (toward the closed end / mandril) until torque trips; that
     // point is zeroed (MC_SetPosition = 0). Each clamp then jogs its offset
-    // back to the open standby position (-offset) and parks there.
+    // back to the open start point of the standby seek (-offset) and parks there;
+    // the clamp sequencer then finds the open stop and backs off to its standby.
     rClamp_HomeSpeed         : REAL := 5.0;     // mm/s — approach speed; SIGN = approach direction (positive = toward 0)
     rClamp_HomeTorque        : REAL := 30.0;    // Drive torque units — hard-stop detection threshold (verify on the machine)
     rClamp_HomeMaxTravel     : REAL := 160.0;   // mm   — max search travel before homing faults (must exceed the standby distance)
@@ -279,6 +289,7 @@ VAR_GLOBAL CONSTANT
     // Mandril spindle and shirt disc index together by this fixed angle at the
     // mandril recipe speed.
     rIndexDegrees            : REAL := 60.0;    // deg  — index rotation per step
+    tRotate_AfterUnclamp     : TIME := T#2S;    //      last clamp unclamped → end-of-cycle mandril / disc re-home starts after this delay
 
     // ── Vacuum ──────────────────────────────────────────────────────
     tVacuum_RestartLead      : TIME := T#1S;    //      vacuum turns back on this long before the clamps unclamp

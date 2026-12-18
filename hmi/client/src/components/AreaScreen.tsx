@@ -16,6 +16,7 @@ export const STEP_NAMES: Record<number, string> = {
   22:  'INDEXING',
   23:  'INDEXING',
   30:  'STARTING',
+  31:  'RESET FAULTS',
   32:  'SPINDLE → 0°',
   33:  'SPINDLE → 0°',
   50:  'WAIT TEMP',
@@ -41,6 +42,9 @@ const CLAMP_STATE_NAMES: Record<number, string> = {
   30: 'AT PRESSURE',
   40: 'STOPPING',
   50: 'RETURNING',
+  60: 'SEEK STOP',
+  70: 'SEEK STOP',
+  80: 'BACKOFF',
   90: 'FAULT',
 };
 
@@ -157,6 +161,9 @@ export const AreaScreen = React.memo(function AreaScreen({
 
   const areaHome  = () => plcPulse(`${gvl}.bCmdAreaHome`);
   const areaReset = () => plcPulse(`${gvl}.bCmdAreaReset`);
+  const doorLocked = !!areaData.bDoorLocked;
+  const doorUnlockHold = !!areaData.bDoorUnlockHold;
+  const doorUnlock = () => plcPulse(`${gvl}.bCmdDoorUnlock`);   // PLC holds the door unlocked until the door opens (MANUAL only)
 
   // Manual clamp / unclamp (PLC ignores these bits unless the area is in manual)
   const clampBoth   = () => { plcWrite(`${gvl}.bClamp_HMI_Return`, false); plcWrite(`${gvl}.bClamp_HMI_Clamp`, true); };
@@ -210,7 +217,7 @@ export const AreaScreen = React.memo(function AreaScreen({
               <div className="led-row">
                 <span className={`dot ${doorOpen ? 'dot--orange dot--pulse' : 'dot--green'}`} />
                 <span style={{ color: doorOpen ? 'var(--orange)' : undefined, fontWeight: doorOpen ? 700 : undefined }}>
-                  {doorOpen ? 'SAFETY DOOR OPEN' : 'SAFETY DOOR CLOSED'}
+                  {doorOpen ? 'SAFETY DOOR OPEN' : doorLocked ? 'SAFETY DOOR LOCKED' : 'SAFETY DOOR CLOSED'}
                 </span>
               </div>
               {running && (
@@ -273,6 +280,10 @@ export const AreaScreen = React.memo(function AreaScreen({
                 ⚠ ABORT CYCLE
               </button>
             )}
+            <button className={`btn ${doorUnlockHold ? 'btn--green' : 'btn--blue'} btn--wide`} style={{ marginTop: '0.5rem', opacity: isAuto ? 0.4 : 1 }}
+                    disabled={isAuto} onClick={doorUnlock}>
+              {doorUnlockHold ? '🔓 DOOR UNLOCKED' : '🔓 UNLOCK DOOR'}
+            </button>
           </div>
 
           {/* Active recipe */}

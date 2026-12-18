@@ -33,6 +33,8 @@ export interface AreaData {
   bLeftClampHomeFault?:   boolean;
   nLeftClampHomeState?:   number;
   bSafetyDoorOpen?:       boolean;
+  bDoorLocked?:           boolean;   // Safety door solenoid locked
+  bDoorUnlockHold?:       boolean;   // Door solenoid energised = unlocked
   bCycleRunning?:         boolean;   // TRUE while a production cycle is active
   bCycleComplete?:   boolean;   // TRUE after a cycle completes
   bCycleAborted?:    boolean;   // TRUE while SM is in ABORT state
