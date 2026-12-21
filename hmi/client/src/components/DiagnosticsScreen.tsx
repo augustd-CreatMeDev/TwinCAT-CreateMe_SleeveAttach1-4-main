@@ -26,6 +26,7 @@ export const ALARM_DESCRIPTIONS: Record<string, string> = {
   Alarm_1106: 'SA1.4 · Right Clamp Heater — Not heating',
   Alarm_1107: 'SA1.4 · Right Clamp Heater — Over temperature',
   Alarm_1108: 'SA1.4 · Right Clamp Heater — Under temperature / sensor loss',
+  Alarm_1109: 'SA1.4 · Mandril — Temperature deviation after rotation (cold spot), cycle aborted',
   // Motors
   Alarm_1150: 'SA1.4 · Mandril Spindle — Drive / motor fault',
   Alarm_1151: 'SA1.4 · Vacuum — Drive / motor fault',

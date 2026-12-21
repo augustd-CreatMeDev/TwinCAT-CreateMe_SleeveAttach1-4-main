@@ -91,6 +91,7 @@ const AREA_ALARM_KEYS: Record<string, string[]> = {
     'Alarm_1100','Alarm_1101','Alarm_1102',   // Mandril Heater
     'Alarm_1103','Alarm_1104','Alarm_1105',   // Left Clamp Heater
     'Alarm_1106','Alarm_1107','Alarm_1108',   // Right Clamp Heater
+    'Alarm_1109',                             // Mandril cold spot
     'Alarm_1150','Alarm_1151','Alarm_1152',   // Mandril Spindle, Vacuum, Shirt Disc
     'Alarm_1153','Alarm_1154',                // Right Clamp, Left Clamp
     'Alarm_1155','Alarm_1156',                // Clamp over-travel
@@ -378,7 +379,7 @@ export const AreaScreen = React.memo(function AreaScreen({
                 );
               })}
               <div style={{ fontSize: '12px', color: 'var(--muted)', margin: '0.3rem 0', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <span>Pressure setpoint {pressureSetpoint}</span>
+                <span>Clamp force setpoint {pressureSetpoint} N</span>
                 <span className={`dot ${clamp.left.bClamped && clamp.right.bClamped ? 'dot--green' : ''}`} />
                 <span style={{ fontWeight: 700, color: clamp.left.bClamped && clamp.right.bClamped ? 'var(--green)' : 'var(--muted)' }}>
                   {clamp.left.bClamped && clamp.right.bClamped ? 'BOTH CLAMPED' : 'NOT CLAMPED'}

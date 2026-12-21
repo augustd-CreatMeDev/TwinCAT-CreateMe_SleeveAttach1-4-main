@@ -57,6 +57,8 @@ VAR_GLOBAL
     Alarm_1107          : BOOL;     // Right Clamp Heater — Over temperature (>= rMaxTemp)
     Alarm_1108          : BOOL;     // Right Clamp Heater — Under temperature / sensor loss (<= rMinTemp)
 
+    Alarm_1109          : BOOL;     // Mandril — Temperature deviation after rotation (cold spot) — cycle aborted
+
     // ================================================================
     //  AREA 1 — MOTORS  (1150 – 1199)
     // ================================================================

@@ -90,7 +90,7 @@ export interface RecipeEdit {
   rRightClampHeat?:  number;   // Right Clamp heat setpoint      [°C]
   rPressTime?:          number;   // Press time                     [s]
   rMandrilSpindleSpeed?: number;   // Mandril spindle and shirt disc speed  [deg/s]
-  rPressureSetpoint?:      number;   // Press pressure setpoint
+  rPressureSetpoint?:      number;   // Clamp force setpoint (N)
   rVacuumLoadingPct?:      number;   // Vacuum speed while loading (door open)  [%]
   rVacuumAutoPct?:         number;   // Vacuum speed in AUTO (door closed)      [%]
 }

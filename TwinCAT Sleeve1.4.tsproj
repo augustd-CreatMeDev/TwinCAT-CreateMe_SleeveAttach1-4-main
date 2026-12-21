@@ -2166,7 +2166,7 @@ External Setpoint Generation:
 		</Motion>
 		<Plc>
 			<Project GUID="{F80566EF-06B2-4A16-85EC-91795439C13F}" Name="Untitled1" PrjFilePath="Untitled1\Untitled1.plcproj" TmcFilePath="Untitled1\Untitled1.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{61F39BD5-E553-4927-E034-F9BE31853E93}" TmcPath="Untitled1\Untitled1.tmc">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{176155B8-80FA-C32F-92DE-B81025712B3B}" TmcPath="Untitled1\Untitled1.tmc">
 					<Name>Untitled1 Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Vars VarGrpType="2" AreaNo="1">
@@ -5952,6 +5952,7 @@ Bit 8 - 15 : reserved]]></Comment>
 			<OwnerB Name="TIID^Device 1 (EtherCAT)^Term 1 (EK1100)^Term 3 (EL2809)">
 				<Link VarA="PlcTask Outputs^GVL_IO.bA1_DoorLock" VarB="Channel 5^Output"/>
 				<Link VarA="PlcTask Outputs^GVL_IO.bA1_HtrLeftClamp_SSR" VarB="Channel 2^Output"/>
+				<Link VarA="PlcTask Outputs^GVL_IO.bA1_HtrMandril_SSR" VarB="Channel 1^Output"/>
 				<Link VarA="PlcTask Outputs^GVL_IO.bA1_HtrRightClamp_SSR" VarB="Channel 3^Output"/>
 				<Link VarA="PlcTask Outputs^GVL_IO.bA1_Htr_Power" VarB="Channel 4^Output"/>
 				<Link VarA="PlcTask Outputs^GVL_IO.bA1_Vacuum_Out" VarB="Channel 6^Output"/>

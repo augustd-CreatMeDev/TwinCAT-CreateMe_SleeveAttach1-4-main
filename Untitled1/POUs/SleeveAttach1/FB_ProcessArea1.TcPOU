@@ -44,7 +44,7 @@
   Clamp: both servos rapid to the fixed approach point (-4 mm, every size),
   then slowly positive to the torque setpoint (recipe pressure setpoint) and
   hold it by correction steps; the dwell runs while BOTH clamps report CLAMPED
-  (|torque| within SP ± 3 PSI), for rPressTime seconds.  Unclamp returns both to
+  (|torque| within SP ± 3 torque units), for rPressTime seconds.  Unclamp returns both to
   -10 mm between clamps and to the standby (seek the open stop, back off) after the last one.  See FB_ClampServo.
 
   Rotation: the mandril spindle and the shirt disc step by their recipe index
@@ -98,16 +98,8 @@ VAR
     _nPausedStep    : INT;          // Step saved when the cycle is paused by AUTO→MANUAL
     _bEndCycleHomeActive : BOOL;    // Latched TRUE once end-of-cycle homing has started
 
-    (* Door lock + fault reset *)
-    _rtDoorUnlock   : R_TRIG;       (* HMI UNLOCK button edge (MANUAL only) *)
-    _rtCycleComplete : R_TRIG;      (* Cycle complete → unlock the door until it is opened *)
-    _rtCycleStart   : R_TRIG;       (* A cycle started → lock the door *)
-    _bDoorUnlockHold : BOOL;        (* UNLOCK button hold, until the door opens *)
-    _bCycleUnlock   : BOOL;         (* Cycle-complete unlock, held until the door opens *)
-    _bCycleUnlockPending : BOOL;    (* Cycle complete, waiting for the clamps to reach standby before unlocking *)
-    _bClearCycleComplete : BOOL;    (* Door opened after cycle complete: clear bCycleComplete once the cycle has ended *)
-    _bDoorOpen      : BOOL;
-    _tonDoorOpen    : TON;          (* Debounce of the door-open input (300 ms) *)
+    (* Fault reset *)
+    _tonMandrilDev  : TON;          (* Mandril temperature deviation debounce *)
     _tonFaultReset  : TON;          (* 1.5 s period of the repeated motor fault-reset pulse *)
     _tonFaultClear  : TON;          (* Motors fault-free and powered for 500 ms *)
     _bResetIssued   : BOOL;         (* At least one reset pulse was sent in ST_RESET_FAULTS *)
@@ -220,6 +212,26 @@ END_IF
 (* ── Clamp over-travel during a cycle aborts it ───────────────────────────── *)
 IF GVL_Area1.bCycleRunning AND (GVL_Area1.fbClamp_Right.bFault_OverTravel OR GVL_Area1.fbClamp_Left.bFault_OverTravel) THEN
     GVL_Area1.bCmdAbortProcess := TRUE;
+END_IF
+
+(* ── Mandril cold-spot monitor ──────────────────────────────────────────────
+   The pyrometer is fixed and the mandril rotates, so after each rotation it sees a new section.  From the
+   end of the rotation through the clamp / press, a mandril temperature that deviates from the active setpoint
+   by more than rMandrilTempDevPct (either way) for tMandrilTempDevTime aborts the cycle and latches
+   bMandrilTempDeviation (alarm 1109).  Cleared by a fault reset or the next cycle start. *)
+_tonMandrilDev(
+    IN := GVL_Area1.bCycleRunning
+          AND (nState = ST_CLAMP OR nState = ST_WAIT_CLAMP OR nState = ST_PRESS_TIME)
+          AND GVL_Area1.rSM_HtrMandril_SP > 0.0
+          AND ABS(GVL_IO.rA1_HtrMandril_Temp - GVL_Area1.rSM_HtrMandril_SP)
+              > GVL_Area1.rMandrilTempDevPct / 100.0 * GVL_Area1.rSM_HtrMandril_SP,
+    PT := GVL_Area1.tMandrilTempDevTime);
+IF _tonMandrilDev.Q THEN
+    GVL_Area1.bMandrilTempDeviation := TRUE;
+    GVL_Area1.bCmdAbortProcess      := TRUE;
+END_IF
+IF GVL_Area1.bCmdAreaReset OR GVL_System.bCmdResetFaults OR nState = ST_START_CYCLE THEN
+    GVL_Area1.bMandrilTempDeviation := FALSE;
 END_IF
 
 (* ── Idle-inactivity timer ─────────────────────────────────────────────────────────────
@@ -671,54 +683,6 @@ END_CASE
    Order: ObjectMapping (drives devices) → Alarms (reads faults) → Production.
    ═══════════════════════════════════════════════════════════════════════════ *)
 _bForceAuto := GVL_Area1.bAreaAutoMode OR GVL_System.bAutoMode;
-
-(* ── Safety door solenoid (output TRUE = unlocked, FALSE = locked) ───────────────
-   Normally locked.  Unlocked only:
-     • after cycle complete, once both clamps are at standby, until the door is opened, and
-     • after the HMI UNLOCK button (MANUAL only) until the door is opened.
-   The output is released (door locks again once closed) as soon as the door opens; both unlocks are also
-   dropped when a new cycle starts. *)
-_tonDoorOpen(IN := GVL_IO.bA1_DoorOpen, PT := T#300MS);   (* only the dedicated door-open input: the safety door input changes when the lock releases *)
-_bDoorOpen := _tonDoorOpen.Q;
-_rtDoorUnlock(CLK := GVL_Area1.bCmdDoorUnlock AND GVL_Area1.bAreaManualMode);
-GVL_Area1.bCmdDoorUnlock := FALSE;
-_rtCycleComplete(CLK := GVL_Area1.bCycleComplete);
-_rtCycleStart(CLK := GVL_Area1.bCycleRunning AND NOT GVL_Area1.bCycleComplete);
-IF _rtDoorUnlock.Q THEN
-    _bDoorUnlockHold := TRUE;
-END_IF
-IF _rtCycleComplete.Q THEN
-    _bCycleUnlockPending := TRUE;
-END_IF
-IF NOT GVL_Area1.bCycleComplete THEN
-    _bCycleUnlockPending := FALSE;
-END_IF
-(* Cycle-complete unlock waits for both clamps to be at standby (found the stop, backed off 5 mm) *)
-IF _bCycleUnlockPending
-   AND (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
-   AND (NOT GVL_Area1.bMtr_LeftClamp_Enable  OR GVL_Area1.fbClamp_Left.bAtHome) THEN
-    _bCycleUnlockPending := FALSE;
-    _bCycleUnlock        := TRUE;
-END_IF
-IF _bDoorOpen OR _rtCycleStart.Q THEN
-    _bDoorUnlockHold     := FALSE;
-    _bCycleUnlock        := FALSE;
-    _bCycleUnlockPending := FALSE;
-END_IF
-(* Cycle complete is cleared once the door has been opened — held back until the end-of-cycle re-home is
-   finished (bCycleRunning FALSE) so the vacuum does not return to the auto % mid re-home *)
-IF GVL_Area1.bCycleComplete AND _bDoorOpen THEN
-    _bClearCycleComplete := TRUE;
-END_IF
-IF _bClearCycleComplete AND NOT GVL_Area1.bCycleRunning THEN
-    GVL_Area1.bCycleComplete := FALSE;
-END_IF
-IF NOT GVL_Area1.bCycleComplete THEN
-    _bClearCycleComplete := FALSE;
-END_IF
-GVL_Area1.bDoorUnlockHold := _bDoorUnlockHold OR _bCycleUnlock;     // Door solenoid energised (unlocked)
-GVL_Area1.bDoorLocked     := NOT GVL_Area1.bDoorUnlockHold;
-GVL_IO.bA1_DoorLock       := GVL_Area1.bDoorUnlockHold;             // TRUE = unlocked
 
 // ── When area is in AUTO, override all device opmodes to AUTO ──────────────────
 // Written every scan so any HMI write to a device opmode is immediately cleared

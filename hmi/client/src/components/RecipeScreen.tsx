@@ -28,7 +28,7 @@ const RECIPE_FORM_FIELDS: [keyof RecipeEdit, string][] = [
   ['rRightClampHeat',  'Right Clamp Heat (°C)'],
   ['rPressTime',           'Press Time (s)'],
   ['rMandrilSpindleSpeed', 'Mandril / Shirt Disc Speed (°/s)'],
-  ['rPressureSetpoint',      'Pressure Setpoint'],
+  ['rPressureSetpoint',      'Clamp Force (N)'],
   ['rVacuumLoadingPct',      'Vacuum Loading (%)'],
   ['rVacuumAutoPct',         'Vacuum Auto (%)'],
 ];

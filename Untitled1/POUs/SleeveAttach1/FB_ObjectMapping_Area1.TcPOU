@@ -254,7 +254,11 @@ _bClampCmd    := (GVL_Area1.bSM_Clamp OR GVL_Area1.bClamp_HMI_Clamp) AND GVL_Are
 _bClampReturn := ((bMtrForceAuto OR GVL_Area1.bClamp_HMI_Return)
                   AND GVL_Area1.bAreaHomed)
                  OR GVL_Area1.fbHomeArea1.bCmdClampPark;   // AUTO start: drive to standby without torque homing
-_rTorqueSP    := GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Area1.rClamp_TorquePerPressure;
+// Recipe clamp force (N) → drive torque setpoint (quadratic calibration); 0 N = no clamp setpoint
+_rTorqueSP    := SEL(GVL_Recipe.stEditRecipe_A1.rPressureSetpoint > 0.0, 0.0,
+                     GVL_Area1.rClamp_ForceCal_A
+                     + GVL_Area1.rClamp_ForceCal_B * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint
+                     + GVL_Area1.rClamp_ForceCal_C * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint);
 
 GVL_Area1.fbClamp_Right(
     bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
@@ -460,6 +464,24 @@ GVL_Area1.bAreaReady := NOT GVL_Area1.bAreaFault AND GVL_Area1.bAreaEnable;
 // The E-Stop safety relay also physically removes power from this valve in hardware.
 GVL_IO.bA1_AirSupply_Out := GVL_IO.bA1_EStop AND GVL_Area1.bAreaEnable;
 GVL_IO.bA1_Buzzer        := GVL_Area1.bSM_Buzzer;
+
+// ── Safety door solenoid ─────────────────────────────────────────────────────
+// Output TRUE = unlocked.  Locked by default; see FB_DoorLock.
+GVL_Area1.fbDoorLock(
+    bCmd_Unlock      := GVL_Area1.bCmdDoorUnlock,
+    bManualMode      := GVL_Area1.bAreaManualMode,
+    bCycleRunning    := bCycleRunning,
+    bCycleComplete   := GVL_Area1.bCycleComplete,
+    bClampsAtStandby := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
+                        AND (NOT GVL_Area1.bMtr_LeftClamp_Enable OR GVL_Area1.fbClamp_Left.bAtHome),
+    bDoorOpenIn      := GVL_IO.bA1_DoorOpen);
+GVL_Area1.bCmdDoorUnlock  := FALSE;                                  // HMI command consumed
+IF GVL_Area1.fbDoorLock.bClearCycleComplete THEN
+    GVL_Area1.bCycleComplete := FALSE;                               // Door opened after the cycle ended
+END_IF
+GVL_IO.bA1_DoorLock       := GVL_Area1.fbDoorLock.bUnlock;           // TRUE = unlocked
+GVL_Area1.bDoorUnlockHold := GVL_Area1.fbDoorLock.bUnlocked;
+GVL_Area1.bDoorLocked     := GVL_Area1.fbDoorLock.bLocked;
 ]]></ST>
     </Implementation>
   </POU>

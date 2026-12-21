@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4026.21">
+  <POU Name="FB_DoorLock" Id="{d0c4a1e2-5b7a-4c3e-9f10-2a6b8c0d1e3f}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+================================================================================
+  FB_DoorLock  —  Safety door solenoid for one area
+================================================================================
+  bUnlock drives the solenoid: TRUE = energised = door UNLOCKED, FALSE = LOCKED
+  (the default).  The door is unlocked only:
+    • after the cycle completes, once both clamps are at standby, until the door
+      is opened (bCycleUnlock), and
+    • after the UNLOCK command (accepted in MANUAL only) until the door is opened.
+  The unlock is released as soon as the (debounced) door-open input comes in, so
+  the door locks again once it is closed.  A new cycle start also drops both unlocks.
+
+  bClearCycleComplete: the door was opened after the cycle completed — the caller
+  clears its cycle-complete flag.  It is held back until the cycle has ended
+  (bCycleRunning FALSE) so the end-of-cycle re-home is not disturbed.
+
+  WIRING (FB_ObjectMapping_Area1):
+    bUnlock              → GVL_IO.bA1_DoorLock
+    bLocked / bUnlocked  → GVL_Area1.bDoorLocked / bDoorUnlockHold (HMI)
+    bClearCycleComplete  → clears GVL_Area1.bCycleComplete
+    bDoorOpenIn          ← GVL_IO.bA1_DoorOpen
+================================================================================
+*)
+FUNCTION_BLOCK FB_DoorLock
+VAR_INPUT
+    bCmd_Unlock         : BOOL;     // Rising edge: unlock until the door opens (MANUAL only)
+    bManualMode         : BOOL;     // The UNLOCK command is only accepted in MANUAL
+    bCycleRunning       : BOOL;
+    bCycleComplete      : BOOL;
+    bClampsAtStandby    : BOOL;     // Both (enabled) clamps are at their standby position
+    bDoorOpenIn         : BOOL;     // Door-open input (TRUE = open)
+    tDoorOpenDebounce   : TIME := T#300MS;
+END_VAR
+VAR_OUTPUT
+    bUnlock             : BOOL;     // Solenoid output: TRUE = unlocked, FALSE = locked
+    bUnlocked           : BOOL;     // = bUnlock, for the HMI
+    bLocked             : BOOL;     // = NOT bUnlock, for the HMI
+    bDoorOpen           : BOOL;     // Debounced door-open
+    bClearCycleComplete : BOOL;     // Caller: clear the cycle-complete flag
+END_VAR
+VAR
+    _rtUnlock           : R_TRIG;
+    _rtCycleComplete    : R_TRIG;
+    _rtCycleStart       : R_TRIG;
+    _tonDoorOpen        : TON;
+    _bButtonUnlock      : BOOL;     // UNLOCK command hold, until the door opens
+    _bCycleUnlock       : BOOL;     // Cycle-complete unlock, until the door opens
+    _bCycleUnlockPending : BOOL;    // Cycle complete, waiting for the clamps to reach standby
+    _bClearPending      : BOOL;     // Door opened after cycle complete, waiting for the cycle to end
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[_tonDoorOpen(IN := bDoorOpenIn, PT := tDoorOpenDebounce);
+bDoorOpen := _tonDoorOpen.Q;
+
+_rtUnlock(CLK := bCmd_Unlock AND bManualMode);
+_rtCycleComplete(CLK := bCycleComplete);
+_rtCycleStart(CLK := bCycleRunning AND NOT bCycleComplete);
+
+IF _rtUnlock.Q THEN
+    _bButtonUnlock := TRUE;
+END_IF
+IF _rtCycleComplete.Q THEN
+    _bCycleUnlockPending := TRUE;
+END_IF
+IF NOT bCycleComplete THEN
+    _bCycleUnlockPending := FALSE;
+END_IF
+
+// Cycle-complete unlock waits for the clamps to be at standby
+IF _bCycleUnlockPending AND bClampsAtStandby THEN
+    _bCycleUnlockPending := FALSE;
+    _bCycleUnlock        := TRUE;
+END_IF
+
+// Door opened or a new cycle started: lock again
+IF bDoorOpen OR _rtCycleStart.Q THEN
+    _bButtonUnlock       := FALSE;
+    _bCycleUnlock        := FALSE;
+    _bCycleUnlockPending := FALSE;
+END_IF
+
+// Door opened after cycle complete: clear the flag, but only once the cycle has ended
+IF bCycleComplete AND bDoorOpen THEN
+    _bClearPending := TRUE;
+END_IF
+bClearCycleComplete := _bClearPending AND NOT bCycleRunning;
+IF bClearCycleComplete OR NOT bCycleComplete THEN
+    _bClearPending := FALSE;
+END_IF
+
+bUnlock   := _bButtonUnlock OR _bCycleUnlock;
+bUnlocked := bUnlock;
+bLocked   := NOT bUnlock;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

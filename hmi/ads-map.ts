@@ -151,6 +151,7 @@ export const ALARM_SYMBOLS = [
   'Alarm_1100', 'Alarm_1101', 'Alarm_1102',   // Mandril Heater
   'Alarm_1103', 'Alarm_1104', 'Alarm_1105',   // Left Clamp Heater
   'Alarm_1106', 'Alarm_1107', 'Alarm_1108',   // Right Clamp Heater
+  'Alarm_1109',                               // Mandril cold spot (temp deviation after rotation)
   'Alarm_1150', 'Alarm_1151', 'Alarm_1152',   // Mandril Spindle, Vacuum, Shirt Disc
   'Alarm_1153', 'Alarm_1154',                 // Right Clamp, Left Clamp
   'Alarm_1200',                               // Inactivity

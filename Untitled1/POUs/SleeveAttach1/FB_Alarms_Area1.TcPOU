@@ -33,6 +33,9 @@ GVL_Alarms.Alarm_1106 := GVL_Area1.fbHtr_RightClamp.bFault_NotHeating;
 GVL_Alarms.Alarm_1107 := GVL_Area1.fbHtr_RightClamp.bFault_OverTemp;
 GVL_Alarms.Alarm_1108 := GVL_Area1.fbHtr_RightClamp.bFault_UnderTemp;
 
+// ── Mandril cold spot (Alarm ID 1109) ──────────────────────────────────────
+GVL_Alarms.Alarm_1109 := GVL_Area1.bMandrilTempDeviation;
+
 // ── Motors (Alarm IDs 1150–1154) ──────────────────────────────────────────
 GVL_Alarms.Alarm_1150 := GVL_Area1.fbMtr_MandrilSpindle.bFault;
 GVL_Alarms.Alarm_1151 := GVL_Area1.fbMtr_Vacuum.bFault;
@@ -51,7 +54,7 @@ GVL_Alarms.bAnyArea1Alarm :=
     OR GVL_Alarms.Alarm_1010
     OR GVL_Alarms.Alarm_1100 OR GVL_Alarms.Alarm_1101 OR GVL_Alarms.Alarm_1102
     OR GVL_Alarms.Alarm_1103 OR GVL_Alarms.Alarm_1104 OR GVL_Alarms.Alarm_1105
-    OR GVL_Alarms.Alarm_1106 OR GVL_Alarms.Alarm_1107 OR GVL_Alarms.Alarm_1108
+    OR GVL_Alarms.Alarm_1106 OR GVL_Alarms.Alarm_1107 OR GVL_Alarms.Alarm_1108 OR GVL_Alarms.Alarm_1109
     OR GVL_Alarms.Alarm_1150 OR GVL_Alarms.Alarm_1151 OR GVL_Alarms.Alarm_1152
     OR GVL_Alarms.Alarm_1153 OR GVL_Alarms.Alarm_1154
     OR GVL_Alarms.Alarm_1155 OR GVL_Alarms.Alarm_1156

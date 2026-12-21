@@ -97,6 +97,9 @@
     <Compile Include="POUs\Objects\FB_ClampHome.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="POUs\Objects\FB_DoorLock.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="POUs\MAIN.TcPOU">
       <SubType>Code</SubType>
     </Compile>

@@ -50,6 +50,7 @@ VAR_GLOBAL
     bSafetyDoorOpen     : BOOL;                 // TRUE when the safety door is open (bA1_SafetyDoor = FALSE)
     bDoorLocked         : BOOL;                 // TRUE while the safety door solenoid is locked (output FALSE)
     bDoorUnlockHold     : BOOL;                 // TRUE while the door solenoid is energised = unlocked (UNLOCK button hold or cycle complete)
+    bMandrilTempDeviation : BOOL;               // Latched: mandril temp deviated from the setpoint after a rotation (cold spot) — cycle aborted
 
     // ================================================================
     // HEATERS
@@ -82,6 +83,9 @@ VAR_GLOBAL
     // Clamp sequencers (rapid → slow to torque setpoint → hold; unclamp returns to 0 mm)
     fbClamp_Right          : FB_ClampServo;
     fbClamp_Left           : FB_ClampServo;
+
+    // Safety door solenoid (locked by default; unlocked at cycle complete / HMI UNLOCK until the door opens)
+    fbDoorLock             : FB_DoorLock;
 
     // HMI per-device enable (HMI → PLC: ANDed with bAreaEnable in ObjectMapping)
     bHtr_Mandril_Enable         : BOOL := TRUE;
@@ -248,7 +252,12 @@ VAR_GLOBAL CONSTANT
     rClamp_SlowSpeed         : REAL := 2.0;     // mm/s — approach point to the pressure setpoint (positive jog, toward 0)
     rClamp_ApproachPos       : REAL := -4.0;    // mm   — rapid-traverse stop for every clamp, then slow + to the torque limit
     rClamp_OverTravel        : REAL := 2.0;     // mm   — travel allowed PAST home (0) while closing before an over-travel fault
-    rClamp_TorquePerPressure : REAL := 1.0;     // Drive torque units per PSI — 1:1
+    // Clamp force (recipe, N actual) → drive torque setpoint.  Quadratic fit of the measured force correlation:
+    //   torque = A + B*N + C*N^2   (20 N → 12.1, 60 N → 23.4, 120 N → 38.4, 180 N → 51.0 torque units)
+    // Measured points: 21, 47, 63, 84, 140, 161, 230 N.  Calibrated between about 20 and 230 N.
+    rClamp_ForceCal_A        : REAL := 6.0209;      // Drive torque units at zero force (preload / friction)
+    rClamp_ForceCal_B        : REAL := 0.31024;     // Torque units per N
+    rClamp_ForceCal_C        : REAL := -0.00033411; // Torque units per N^2 (the clamp gets stiffer at high force)
     rClamp_UnclampPos        : REAL := -120.0;  // mm   — end of the rapid unclamp move; the standby seek starts here (keep = -rClamp_HomeOffset_*)
     rClamp_StandbySeekSpeed  : REAL := 7.5;     // mm/s — standby seek (jog open) and back-off speed
     rClamp_StandbyTorque     : REAL := 40.0;    // Drive torque units — |torque| that ends the standby seek (open-end stop found)
@@ -293,6 +302,11 @@ VAR_GLOBAL CONSTANT
 
     // ── Vacuum ──────────────────────────────────────────────────────
     tVacuum_RestartLead      : TIME := T#1S;    //      vacuum turns back on this long before the clamps unclamp
+
+    // ── Mandril cold-spot monitor (AUTO) ────────────────────────────
+    // Pyrometer is fixed, the mandril rotates: after a rotation a deviation from the setpoint = cold spot.
+    rMandrilTempDevPct       : REAL := 10.0;    // %    — allowed deviation from the active mandril setpoint (either way)
+    tMandrilTempDevTime      : TIME := T#500MS; //      deviation must persist this long before the cycle is aborted
 END_VAR
 ]]></Declaration>
   </GVL>

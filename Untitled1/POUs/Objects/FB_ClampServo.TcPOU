@@ -66,7 +66,7 @@ VAR_INPUT
     rRapidSpeed     : LREAL;    // mm/s
     rStandbySpeed   : LREAL := 62.5;    // mm/s: rapid move to the standby start point (rUnclampPos)
     rSlowSpeed      : LREAL;    // mm/s
-    rTorqueSP       : LREAL;    // Drive torque units = PSI (1:1)
+    rTorqueSP       : LREAL;    // Drive torque units (recipe force in N converted by FB_ObjectMapping_Area1)
     rHoldBand       : LREAL := 0.4;     // PSI:  deadband around rTorqueSP — no correction inside SP ± band
     tHoldSettle     : TIME := T#400MS;  // Pause after each correction so the torque creep can settle
     rHoldStiffness  : LREAL := 200.0;   // PSI per mm of commanded travel against the part (measured ~200-230)

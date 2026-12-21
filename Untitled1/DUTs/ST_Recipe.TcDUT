@@ -13,7 +13,7 @@ STRUCT
     rRightClampHeat    : REAL := 0.0;                   (* Right Clamp heat setpoint      [°C] *)
     rPressTime           : REAL := 0.0;                   (* Press time                     [s]  *)
     rMandrilSpindleSpeed : REAL := 0.0;                   (* Mandril spindle and shirt disc speed  [deg/s] *)
-    rPressureSetpoint    : REAL := 0.0;                   (* Press pressure setpoint        [regulator units] *)
+    rPressureSetpoint    : REAL := 0.0;                   (* Clamp force setpoint           [N] (field name kept for stored recipes) *)
     rVacuumLoadingPct    : REAL := 0.0;                   (* Vacuum speed while loading (safety door open)  [%] *)
     rVacuumAutoPct       : REAL := 0.0;                   (* Vacuum speed in AUTO (safety door closed)      [%] *)
 END_STRUCT
