@@ -23,7 +23,7 @@ VAR_GLOBAL
 	
 
     // ── Heater power ──────────────────────────────────────────────────────────
-    bA1_Htr_Power               AT %Q* : BOOL;  (* Heater power output — TRUE when area is safe (area enabled and E-Stop healthy) *)
+    bA1_Htr_Power               AT %Q* : BOOL;  (* Heater power output — TRUE when area is safe (area enabled, E-Stop healthy) and no heater is over temperature *)
 
     // ── Mandril Heater ────────────────────────────────────────────────────────
     bA1_HtrMandril_SSR          AT %Q* : BOOL;  (* Mandril heater SSR output                  *)

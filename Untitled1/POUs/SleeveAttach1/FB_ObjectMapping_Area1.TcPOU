@@ -38,8 +38,11 @@ END_VAR
       <ST><![CDATA[// E-Stop interlock: bA1_EStop is NC — FALSE means E-Stop circuit is open (tripped)
 bSafe := GVL_Area1.bAreaEnable AND GVL_IO.bA1_EStop;
 
-// Heater power is on only while the area is safe
-GVL_IO.bA1_Htr_Power := bSafe;
+// Heater power is on only while the area is safe and no heater is over temperature (latched until reset)
+GVL_IO.bA1_Htr_Power := bSafe
+                        AND NOT GVL_Area1.fbHtr_Mandril.bFault_OverTemp
+                        AND NOT GVL_Area1.fbHtr_LeftClamp.bFault_OverTemp
+                        AND NOT GVL_Area1.fbHtr_RightClamp.bFault_OverTemp;
 
 // Abort active cycle immediately on E-Stop
 IF NOT GVL_IO.bA1_EStop AND GVL_Area1.bCycleRunning THEN
