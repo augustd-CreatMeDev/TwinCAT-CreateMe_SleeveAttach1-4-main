@@ -136,6 +136,7 @@ VAR CONSTANT
     ST_CYCLE_COMPLETE   : INT := 130;
     ST_WAIT_EJECT       : INT := 140;
     ST_END_SPINDLE_HOME : INT := 162;   (* Re-home spindle and shirt disc at the end of the cycle *)
+    ST_WAIT_COOL        : INT := 165;   (* Waiting for the mandril to cool before the door unlocks *)
     ST_DONE             : INT := 170;
     ST_ABORT            : INT := 200;   (* Aborted — outputs cleared; waiting for home *)
     ST_PAUSED           : INT := 210;   (* AUTO→MANUAL mid-cycle: hold; resume on AUTO *)
@@ -628,6 +629,15 @@ CASE nState OF
         END_IF
         IF _bEndCycleHomeActive AND NOT GVL_Area1.bIsHoming AND GVL_Area1.bAreaHomed THEN
             _bEndCycleHomeActive := FALSE;
+            nState := ST_WAIT_COOL;
+        END_IF
+
+    (* ─────────────────────────────────────────────────────────────────────
+       ST_WAIT_COOL — Waiting for the mandril to cool below rMandrilCoolTemp.  The door stays locked
+                      until then (FB_DoorLock unlock condition); the cycle then ends.
+       ───────────────────────────────────────────────────────────────────── *)
+    ST_WAIT_COOL:
+        IF GVL_IO.rA1_HtrMandril_Temp < GVL_Area1.rMandrilCoolTemp THEN
             nState := ST_DONE;
         END_IF
 

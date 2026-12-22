@@ -303,6 +303,9 @@ VAR_GLOBAL CONSTANT
     // ── Vacuum ──────────────────────────────────────────────────────
     tVacuum_RestartLead      : TIME := T#1S;    //      vacuum turns back on this long before the clamps unclamp
 
+    // ── End of cycle ────────────────────────────────────────────────
+    rMandrilCoolTemp         : REAL := 45.0;    // °C   — the door unlocks at the end of the cycle only once the mandril is below this
+
     // ── Mandril cold-spot monitor (AUTO) ────────────────────────────
     // Pyrometer is fixed, the mandril rotates: after a rotation a deviation from the setpoint = cold spot.
     rMandrilTempDevPct       : REAL := 10.0;    // %    — allowed deviation from the active mandril setpoint (either way)

@@ -80,6 +80,10 @@ VAR_INPUT
     bPwmMode            : BOOL;                 // TRUE: PID output drives SSR via time-proportional PWM
     tPwmPeriod          : TIME := T#2S;         // PWM cycle period — 1 to 5 s is typical for SSR
     rPidStartBand       : REAL := 15.0;         // Full power below (SP - band); hand off to PID inside this band
+    rLeadTime           : REAL := 0.0;          // s: PWM cut-off anticipation — heater off when temp + rate x lead >= SP (0 = off).
+                                                //    Counters heat soak overshoot on high thermal mass tools.
+    rDutyLimitScale     : REAL := 1.0;          // Scales the near-setpoint PWM duty caps (50/32/24/10 %); > 1 = more power for a slower heater
+    rIntegralBand       : REAL := 1.0E6;        // Integrate only within +/- this many degrees of SP (limits windup during the approach)
 
     // ----- Not-Heating Detection ----------------------------------------
     rMinTempRise        : REAL := 2.0;          // Min temperature rise (°) expected over tAlarmDelay while heating
@@ -145,6 +149,13 @@ VAR
 
     // PWM ----------------------------------------------------------------
     _tonPwm             : TON;                  // Self-resetting cycle timer for time-proportional PWM
+
+    // Temperature rate (for the lead-time cut-off) -----------------------
+    _tonRate            : TON;                  // 2 s sample timer
+    _bRateInit          : BOOL;
+    _rTempPrev          : REAL;                 // Temperature at the previous sample
+    _rRate              : REAL;                 // Filtered rate of rise (°/s)
+    _rTempPred          : REAL;                 // Temperature + rate x rLeadTime
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -342,12 +353,26 @@ ELSE
     rDutyCycle_PID := _rPidRaw;
 END_IF
 
-// Anti-windup: only integrate when output is not saturated in the error direction
+// Anti-windup: only integrate when output is not saturated in the error direction,
+// and only close to the setpoint (rIntegralBand) so the approach does not store heat demand
 IF NOT (_rPidRaw >= 80.0 AND _rError > 0.0) AND
-   NOT (_rPidRaw <= 0.0  AND _rError < 0.0) THEN
+   NOT (_rPidRaw <= 0.0  AND _rError < 0.0) AND
+   ABS(_rError) <= rIntegralBand THEN
     _rIntegral := _rIntegral + (rKi * _rError);
 END_IF
 _rPrevError := _rError;
+
+// --- Rate of rise (2 s samples, filtered) and predicted temperature for the PWM cut-off ---
+_tonRate(IN := NOT _tonRate.Q, PT := T#2S);
+IF NOT _bRateInit THEN
+    _rTempPrev := rActualTemp;
+    _rRate     := 0.0;
+    _bRateInit := TRUE;
+ELSIF _tonRate.Q THEN
+    _rRate     := 0.7 * _rRate + 0.3 * ((rActualTemp - _rTempPrev) / 2.0);
+    _rTempPrev := rActualTemp;
+END_IF
+_rTempPred := rActualTemp + rLeadTime * MAX(_rRate, 0.0);
 
 // --- Windowed duty cycle: measured ON-fraction over 5 min (health indicator) ---
 _nScansInWindow := _nScansInWindow + 1;
@@ -375,9 +400,10 @@ IF bPwmMode AND bEnable
    AND eState <> E_HeaterState.DISABLED
    AND eState <> E_HeaterState.FAULT THEN
 
-    // For high thermal-mass tools, never energize at/above setpoint.
+    // For high thermal-mass tools, never energize at/above setpoint — or when the temperature, projected
+    // rLeadTime seconds ahead at the current rate of rise, would reach it.
     // This prevents heat soak overshoot from continued SSR pulses near SP.
-    IF rActualTemp >= rSetpoint THEN
+    IF rActualTemp >= rSetpoint OR _rTempPred >= rSetpoint THEN
         bOut_Heater := FALSE;
         _tonPwm(IN := FALSE);
         IF _rIntegral > 0.0 THEN
@@ -400,7 +426,7 @@ IF bPwmMode AND bEnable
             _rPwmDutyLimit := 50.0;
         END_IF
 
-        _rPwmDutyCmd := MIN(rDutyCycle_PID, _rPwmDutyLimit);
+        _rPwmDutyCmd := MIN(rDutyCycle_PID, MIN(100.0, _rPwmDutyLimit * MAX(rDutyLimitScale, 0.0)));
 
         IF _rPwmDutyCmd >= 100.0 THEN
             // Full power — hold ON continuously; no cycling needed

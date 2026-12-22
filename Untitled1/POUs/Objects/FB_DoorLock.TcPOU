@@ -7,7 +7,7 @@
 ================================================================================
   bUnlock drives the solenoid: TRUE = energised = door UNLOCKED, FALSE = LOCKED
   (the default).  The door is unlocked only:
-    • after the cycle completes, once both clamps are at standby, until the door
+    • after the cycle completes, once both clamps are at standby and the mandril has cooled, until the door
       is opened (bCycleUnlock), and
     • after the UNLOCK command (accepted in MANUAL only) until the door is opened.
   The unlock is released as soon as the (debounced) door-open input comes in, so
@@ -31,6 +31,7 @@ VAR_INPUT
     bCycleRunning       : BOOL;
     bCycleComplete      : BOOL;
     bClampsAtStandby    : BOOL;     // Both (enabled) clamps are at their standby position
+    bMandrilCool        : BOOL;     // Mandril below the cool-down temperature (end-of-cycle unlock condition)
     bDoorOpenIn         : BOOL;     // Door-open input (TRUE = open)
     tDoorOpenDebounce   : TIME := T#300MS;
 END_VAR
@@ -70,8 +71,8 @@ IF NOT bCycleComplete THEN
     _bCycleUnlockPending := FALSE;
 END_IF
 
-// Cycle-complete unlock waits for the clamps to be at standby
-IF _bCycleUnlockPending AND bClampsAtStandby THEN
+// Cycle-complete unlock waits for the clamps to be at standby and the mandril to be cool
+IF _bCycleUnlockPending AND bClampsAtStandby AND bMandrilCool THEN
     _bCycleUnlockPending := FALSE;
     _bCycleUnlock        := TRUE;
 END_IF

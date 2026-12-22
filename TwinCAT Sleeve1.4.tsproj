@@ -2166,7 +2166,7 @@ External Setpoint Generation:
 		</Motion>
 		<Plc>
 			<Project GUID="{F80566EF-06B2-4A16-85EC-91795439C13F}" Name="Untitled1" PrjFilePath="Untitled1\Untitled1.plcproj" TmcFilePath="Untitled1\Untitled1.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{6B1D6DDF-1E47-F2D9-1B5D-51ED504941C3}" TmcPath="Untitled1\Untitled1.tmc">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcHash="{6114FC17-67CF-3F11-5A81-7881902145F2}" TmcPath="Untitled1\Untitled1.tmc">
 					<Name>Untitled1 Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Vars VarGrpType="2" AreaNo="1">
@@ -2197,13 +2197,13 @@ External Setpoint Generation:
 							<Type>BOOL</Type>
 						</Var>
 						<Var>
-							<Name>GVL_IO.bA1_AirSupply_Out</Name>
-							<Comment><![CDATA[ Main air supply solenoid; removed by E-Stop ]]></Comment>
+							<Name>GVL_IO.bA1_Htr_Power</Name>
+							<Comment><![CDATA[ Heater power output — TRUE when area is safe (area enabled, E-Stop healthy) and no heater is over temperature ]]></Comment>
 							<Type>BOOL</Type>
 						</Var>
 						<Var>
-							<Name>GVL_IO.bA1_Htr_Power</Name>
-							<Comment><![CDATA[ Heater power output — TRUE when area is safe (area enabled and E-Stop healthy) ]]></Comment>
+							<Name>GVL_IO.bA1_AirSupply_Out</Name>
+							<Comment><![CDATA[ Main air supply solenoid; removed by E-Stop ]]></Comment>
 							<Type>BOOL</Type>
 						</Var>
 						<Var>

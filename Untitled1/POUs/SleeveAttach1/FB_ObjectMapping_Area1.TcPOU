@@ -72,11 +72,13 @@ GVL_Area1.fbHtr_LeftClamp(
     bEnable         := bSafe AND GVL_Area1.bHtr_LeftClamp_Enable AND NOT bIsHoming AND NOT bInactivity,
     eOpMode         := GVL_Area1.eHtr_LeftClamp_OpMode,
     bpwmMode        := TRUE,
-    rKp             := 4.0,          // Slightly softer approach to reduce carryover overshoot
-    rKi             := 0.0030,      // Keep maintenance strong with less stored demand
-    rKd             := 1.8,         // More damping during approach
-    tPwmPeriod      := T#2S,         // Shorter PWM packet to reduce heat injection per cycle
-    rPidStartBand   := 15.0,         // Start PID earlier so thermal mass can be caught sooner
+    rKp             := 4.0,
+    rKi             := 0.0030,
+    rKd             := 1.8,
+    tPwmPeriod      := T#2S,
+    rPidStartBand   := 15.0,
+    rLeadTime       := 30.0,         // Cut the PWM when the temp 30 s ahead at the current rate reaches SP (heat-soak overshoot)
+    rIntegralBand   := 3.0,          // Integrate only within 3 °C of SP — no stored demand from the approach
     bForceAuto      := bForceAuto,
     rSetpoint       := GVL_Recipe.stEditRecipe_A1.rLeftClampHeat,
     rBand_Below     := 1.0,
@@ -89,11 +91,14 @@ GVL_Area1.fbHtr_RightClamp(
     bEnable         := bSafe AND GVL_Area1.bHtr_RightClamp_Enable AND NOT bIsHoming AND NOT bInactivity,
     eOpMode         := GVL_Area1.eHtr_RightClamp_OpMode,
     bpwmMode        := TRUE,
-    rKp             := 3.0,          // Restored climb authority — 2.5 stalled before SP
-    rKi             := 0.0030,       // Restored for SP maintenance
-    rKd             := 2.8,          // Pulled back slightly — 3.2 was braking too hard to reach SP
+    rKp             := 4.0,
+    rKi             := 0.0030,
+    rKd             := 1.8,
     tPwmPeriod      := T#2S,
     rPidStartBand   := 20.0,
+    rDutyLimitScale := 1.6,          // Right clamp heats slower (~3 min): 1.6 x the near-SP duty caps (80/51/38/16 %)
+    rLeadTime       := 45.0,         // Right clamp overshot more (5.5 °C at 20 s): look 45 s ahead at the current rate of rise
+    rIntegralBand   := 3.0,          // Integrate only within 3 °C of SP — no stored demand from the approach
     bForceAuto      := bForceAuto,
     rSetpoint       := GVL_Recipe.stEditRecipe_A1.rRightClampHeat,
     rBand_Below     := 1.0,
@@ -477,6 +482,7 @@ GVL_Area1.fbDoorLock(
     bCycleComplete   := GVL_Area1.bCycleComplete,
     bClampsAtStandby := (NOT GVL_Area1.bMtr_RightClamp_Enable OR GVL_Area1.fbClamp_Right.bAtHome)
                         AND (NOT GVL_Area1.bMtr_LeftClamp_Enable OR GVL_Area1.fbClamp_Left.bAtHome),
+    bMandrilCool     := GVL_IO.rA1_HtrMandril_Temp < GVL_Area1.rMandrilCoolTemp,
     bDoorOpenIn      := GVL_IO.bA1_DoorOpen);
 GVL_Area1.bCmdDoorUnlock  := FALSE;                                  // HMI command consumed
 IF GVL_Area1.fbDoorLock.bClearCycleComplete THEN

@@ -30,6 +30,7 @@ export const STEP_NAMES: Record<number, string> = {
   130: 'CYCLE DONE',
   140: 'EJECT',
   162: 'RE-HOMING',
+  165: 'WAITING FOR MANDRIL TO COOL',
   170: 'DONE',
   200: 'ABORTED',
   210: 'PAUSED',
