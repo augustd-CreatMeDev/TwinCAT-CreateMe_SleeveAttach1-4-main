@@ -32,6 +32,7 @@ VAR
     _bClampCmd            : BOOL;               // Clamp command (process or HMI)
     _bClampReturn         : BOOL;               // Return idle clamps to the standby position
     _rTorqueSP            : LREAL;              // Clamp torque setpoint (pressure setpoint x scale)
+    _rTorqueSP_Right      : LREAL;              // Right clamp torque setpoint (_rTorqueSP + right-clamp offset)
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -264,9 +265,12 @@ _bClampReturn := ((bMtrForceAuto OR GVL_Area1.bClamp_HMI_Return)
                  OR GVL_Area1.fbHomeArea1.bCmdClampPark;   // AUTO start: drive to standby without torque homing
 // Recipe clamp force (N) → drive torque setpoint (quadratic calibration); 0 N = no clamp setpoint
 _rTorqueSP    := SEL(GVL_Recipe.stEditRecipe_A1.rPressureSetpoint > 0.0, 0.0,
-                     GVL_Area1.rClamp_ForceCal_A
+                     MAX(1.0, GVL_Area1.rClamp_ForceCal_A
+                     + GVL_Area1.rClamp_TorqueOffset
                      + GVL_Area1.rClamp_ForceCal_B * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint
-                     + GVL_Area1.rClamp_ForceCal_C * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint);
+                     + GVL_Area1.rClamp_ForceCal_C * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint * GVL_Recipe.stEditRecipe_A1.rPressureSetpoint));
+// Right clamp needs a different torque than the left for the same force: apply its calibration offset (no setpoint stays 0)
+_rTorqueSP_Right := SEL(_rTorqueSP > 0.0, 0.0, MAX(1.0, _rTorqueSP + GVL_Area1.rClamp_RightTorqueOffset));
 
 GVL_Area1.fbClamp_Right(
     bEnable         := bSafe AND GVL_Area1.bMtr_RightClamp_Enable,
@@ -281,7 +285,7 @@ GVL_Area1.fbClamp_Right(
     bReleaseInCycle := GVL_Area1.bSM_ClampReleaseMid,
     rRapidSpeed     := GVL_Area1.rClamp_RapidSpeed,
     rSlowSpeed      := GVL_Area1.rClamp_SlowSpeed,
-    rTorqueSP       := _rTorqueSP,
+    rTorqueSP       := _rTorqueSP_Right,
     rHoldBand       := GVL_Area1.rClamp_HoldBand,
     tHoldSettle     := GVL_Area1.tClamp_HoldSettle,
     rHoldStiffness  := GVL_Area1.rClamp_HoldStiffness,

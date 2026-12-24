@@ -247,8 +247,8 @@ VAR_GLOBAL CONSTANT
     // 0 mm = the CLOSED end (clamp against the mandril, referenced by torque
     // homing); OPEN is negative. Every size uses the same fixed approach point.
     rClamp_MaxFeedrate       : REAL := 62.5;    // mm/s — absolute feed limit for the clamp servos
-    rClamp_RapidSpeed        : REAL := 50.0;    // mm/s — standby to approach point, and release/return moves
-    rClamp_StandbyRapidSpeed : REAL := 62.5;    // mm/s — rapid move to the standby start point (rClamp_UnclampPos), 1.25 x rClamp_RapidSpeed
+    rClamp_RapidSpeed        : REAL := 35.0;    // mm/s — standby to approach point, and release/return moves
+    rClamp_StandbyRapidSpeed : REAL := 35.0;    // mm/s — rapid move to the standby start point (rClamp_UnclampPos)
     rClamp_SlowSpeed         : REAL := 2.0;     // mm/s — approach point to the pressure setpoint (positive jog, toward 0)
     rClamp_ApproachPos       : REAL := -4.0;    // mm   — rapid-traverse stop for every clamp, then slow + to the torque limit
     rClamp_OverTravel        : REAL := 2.0;     // mm   — travel allowed PAST home (0) while closing before an over-travel fault
@@ -258,6 +258,8 @@ VAR_GLOBAL CONSTANT
     rClamp_ForceCal_A        : REAL := 6.0209;      // Drive torque units at zero force (preload / friction)
     rClamp_ForceCal_B        : REAL := 0.31024;     // Torque units per N
     rClamp_ForceCal_C        : REAL := -0.00033411; // Torque units per N^2 (the clamp gets stiffer at high force)
+    rClamp_TorqueOffset      : REAL := -2.0;    // Drive torque units added to BOTH clamp setpoints (negative = less force; both read ~10 N high at 160 N)
+    rClamp_RightTorqueOffset : REAL := 0.0;     // Drive torque units added to the RIGHT clamp setpoint only (on top of rClamp_TorqueOffset)
     rClamp_UnclampPos        : REAL := -120.0;  // mm   — end of the rapid unclamp move; the standby seek starts here (keep = -rClamp_HomeOffset_*)
     rClamp_StandbySeekSpeed  : REAL := 7.5;     // mm/s — standby seek (jog open) and back-off speed
     rClamp_StandbyTorque     : REAL := 40.0;    // Drive torque units — |torque| that ends the standby seek (open-end stop found)
